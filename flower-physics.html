@@ -220,12 +220,34 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   // Geometry: same 9 named points as the formula-based Flower base page.
   // ==========================================================================
   const OUTER = ['A','N','B','E','C','S','D','W'];
-  const ALL = ['Ctr', ...OUTER];
+  // Where the bisector creases cross the sheet's raw edge: one point per
+  // half-edge, named for its two ends (e.g. 'DW'). Folding edge Ctr–corner
+  // onto Ctr–midpoint creases along the bisector of that angle, and the
+  // angle-bisector theorem puts the crossing at |Ctr–mid| : |Ctr–corner|
+  // along the raw edge — about 0.41 of the way from midpoint to corner.
+  const CORNERS = ['A','B','C','D'];
+  const EDGE_PTS = {};
+  OUTER.forEach((a,i)=>{
+    const b = OUTER[(i+1)%OUTER.length];
+    const corner = CORNERS.includes(a) ? a : b, mid = corner===a ? b : a;
+    EDGE_PTS[corner+mid] = { corner, mid, t: 1/(1+Math.SQRT2) };
+  });
+  const EDGE_NAMES = Object.keys(EDGE_PTS);
+  const ALL = ['Ctr', ...OUTER, ...EDGE_NAMES];
+  // Until a crease bends the raw edge there, its crossing point just rides
+  // along on the straight edge.
+  function placeEdgePoints(points){
+    EDGE_NAMES.forEach(n=>{
+      const { corner, mid, t } = EDGE_PTS[n];
+      points[n] = vadd(points[mid], vscale(vsub(points[corner], points[mid]), t));
+    });
+  }
   const FLAT = {
     Ctr:{x:0,y:0,z:0},
     A:{x:-50,y:0,z:-50}, B:{x:50,y:0,z:-50}, C:{x:50,y:0,z:50}, D:{x:-50,y:0,z:50},
     N:{x:0,y:0,z:-50}, E:{x:50,y:0,z:0}, S:{x:0,y:0,z:50}, W:{x:-50,y:0,z:0},
   };
+  placeEdgePoints(FLAT);
   const FLIPPED_FLAT = {};
   ALL.forEach(n=>{ const p=FLAT[n]; FLIPPED_FLAT[n] = {x:-p.x, y:p.y, z:p.z}; });
 
@@ -250,6 +272,12 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     const a = OUTER[i], b = OUTER[(i+1)%OUTER.length];
     constraints.push([a, b, dist(FLAT[a], FLAT[b])]);
   }
+  // What must never stretch once an edge can bend at its crossing point:
+  // every spoke, and each raw edge's two straight pieces separately.
+  const RIGID_EDGES = [];
+  [...OUTER, ...EDGE_NAMES].forEach(n => RIGID_EDGES.push(['Ctr', n]));
+  EDGE_NAMES.forEach(n => RIGID_EDGES.push([n, EDGE_PTS[n].corner], [n, EDGE_PTS[n].mid]));
+  RIGID_EDGES.forEach(e => e.push(dist(FLAT[e[0]], FLAT[e[1]])));
   const restLen = {};
   constraints.forEach(([a,b,r])=>{ restLen[a+'|'+b]=r; restLen[b+'|'+a]=r; });
   function neighborsOf(name){
@@ -297,6 +325,36 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     const out = probe.y < ref[step.moving[0]].y ? vscale(axisDir, -1) : axisDir;
     step._axis = out;
     return out;
+  }
+
+  // "Bring this outer edge onto the center line": folds the flap whose folded edge is
+  // `step.bring` over to its center line. The crease is the bisector of the
+  // angle between them, through both plies at once, so the only thing that
+  // moves is the part of the flap beyond the crease — its corner — turning
+  // rigidly about the crease toward the front (+z).
+  // Stops just short of 180° so the flap rests on the paper beneath it
+  // instead of occupying the same plane.
+  const CLOSED = 178*Math.PI/180;
+  function creasesOf(step){ return EDGE_NAMES.filter(n => EDGE_PTS[n].corner===step.bring[1]); }
+  function edgeFoldFrame(step, p, points){
+    const ref = step.ref, corner = step.bring[1];
+    const [c1, c2] = creasesOf(step);
+    let axis = vsub(vscale(vadd(ref[c1], ref[c2]), 0.5), ref.Ctr);
+    if(rotateAroundAxisAt(ref[corner], ref.Ctr, axis, 0.05).z < ref[corner].z) axis = vscale(axis, -1);
+    ALL.forEach(n => points[n] = {...ref[n]});
+    points[corner] = rotateAroundAxisAt(ref[corner], ref.Ctr, axis, p*CLOSED);
+    step.turned = { corner, axis, angle: p*CLOSED };
+  }
+
+  function frameForStep(step, p, points){
+    if(step.bring){ edgeFoldFrame(step, p, points); return; }
+    if(step.type==='turn'){
+      ALL.forEach(n => points[n] = rotateAroundAxisAt(step.ref[n], step.ref.Ctr, {x:0,y:1,z:0}, p*Math.PI));
+      return;
+    }
+    pbdFrameForStep(step, p, points);
+    placeEdgePoints(points);
+    step.progress = p;
   }
 
   // Computes this step's point positions at completion-fraction p, given
@@ -399,14 +457,15 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     { type:'flip', from:FLIPPED_FLAT, label:'Flip back', instruction:'Turn the paper back over, the same way as before — it needs to be back in its starting orientation for the collapse.' },
     { type:'collapse', label:'Collapse base', instruction:'Now the 4 creases collapse the other way from the waterbomb base — the 4 edge midpoints meet at one point above center, while the 4 corners spread apart as the rim. This time, only the 4 edge-midpoints are told where to go; Ctr and the 4 corners are found by the solver.' },
     { type:'press', needsRef:true, label:'Press flat', instruction:'Push the top-right corner down onto the bottom-right corner, and the top-left corner down onto the bottom-left corner — the whole model presses flat. Nobody is told where to go except that those 2 pairs must meet; every point\'s actual position, including the corners doing the meeting, is found by the solver.' },
-    { type:'fold', crease:['Ctr','N'], moving:['A'], drive:'A', needsRef:true, label:'Precrease flap A', instruction:'Fold corner A along the existing center crease, edge to edge with its diagonal partner — a plain crease, unfolded right after. N/E/S/W are already coincident at the shared corner, so this is a rigid 180° fold of A alone; nothing else on the sheet moves.' },
+    { type:'fold', bring:['Ctr','D'], needsRef:true, label:'Crease front left', instruction:'Fold the front-left flap’s slanted outer edge over to the center line. The crease starts at the closed point and splits that angle in half; the tip lands on the center line, past the edge of the paper.' },
+    { type:'unfold', label:'Unfold', instruction:'Unfold. The crease stays.' },
+    { type:'fold', bring:['Ctr','C'], needsRef:true, label:'Crease front right', instruction:'Same fold on the front-right flap: slanted outer edge over to the center line.' },
     { type:'unfold', label:'Unfold', instruction:'Unfold.' },
-    { type:'fold', crease:['Ctr','N'], moving:['B'], drive:'B', needsRef:true, label:'Precrease flap B', instruction:'Same crease, corner B\'s flap this time.' },
+    { type:'turn', needsRef:true, label:'Turn over', instruction:'Turn the whole model over, left to right, to reach the two flaps on the back.' },
+    { type:'fold', bring:['Ctr','B'], needsRef:true, label:'Crease back left', instruction:'Same fold on this side’s left flap: slanted outer edge over to the center line.' },
     { type:'unfold', label:'Unfold', instruction:'Unfold.' },
-    { type:'fold', crease:['Ctr','N'], moving:['C'], drive:'C', needsRef:true, label:'Precrease flap C', instruction:'Same crease, corner C\'s flap this time.' },
-    { type:'unfold', label:'Unfold', instruction:'Unfold.' },
-    { type:'fold', crease:['Ctr','N'], moving:['D'], drive:'D', needsRef:true, label:'Precrease flap D', instruction:'Same crease, corner D\'s flap — the last of the 4.' },
-    { type:'unfold', label:'Unfold', instruction:'Unfold. All 4 flaps are precreased now.' },
+    { type:'fold', bring:['Ctr','A'], needsRef:true, label:'Crease back right', instruction:'And the last flap: slanted outer edge over to the center line.' },
+    { type:'unfold', label:'Unfold', instruction:'Unfold. All 4 flaps are creased.' },
   ];
 
   // ==========================================================================
@@ -429,11 +488,15 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   const dir2 = new THREE.DirectionalLight(0xffffff, 0.35); dir2.position.set(-100,-50,-100); scene.add(dir2);
 
   const PANELS = [];
-  for(let i=0;i<OUTER.length;i++) PANELS.push(['Ctr', OUTER[(i+1)%OUTER.length], OUTER[i]]);
+  for(let i=0;i<OUTER.length;i++){
+    const a = OUTER[i], b = OUTER[(i+1)%OUTER.length], m = EDGE_PTS[a+b] ? a+b : b+a;
+    PANELS.push(['Ctr', m, a], ['Ctr', b, m]);
+  }
   const RED = [0.757,0.267,0.176], WHITE = [0.949,0.933,0.890];
   const LINE_PAIRS = [];
-  OUTER.forEach(n=>LINE_PAIRS.push('Ctr',n));
-  for(let i=0;i<OUTER.length;i++) LINE_PAIRS.push(OUTER[i], OUTER[(i+1)%OUTER.length]);
+  const SPOKES = [...OUTER, ...EDGE_NAMES];
+  SPOKES.forEach(n=>LINE_PAIRS.push('Ctr',n));
+  EDGE_NAMES.forEach(n=>LINE_PAIRS.push(EDGE_PTS[n].mid, n, n, EDGE_PTS[n].corner));
 
   const geometry = new THREE.BufferGeometry();
   const positions = new Float32Array(PANELS.length * 3 * 3);
@@ -480,21 +543,46 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   // not a crease, so those always draw.
   function madeCreasePoints(uptoIndex, activeStep){
     const set = new Set();
-    for(let i=0;i<uptoIndex;i++){
-      const s = STEPS[i];
-      if(s.type==='fold' && s.crease){ set.add(s.crease[0]); set.add(s.crease[1]); }
-    }
-    if(activeStep && activeStep.crease){ set.add(activeStep.crease[0]); set.add(activeStep.crease[1]); }
+    const made = STEPS.slice(0, uptoIndex);
+    if(activeStep) made.push(activeStep);
+    made.forEach(s=>{
+      if(s.bring) creasesOf(s).forEach(n=>set.add(n));
+      else if(s.crease) s.crease.forEach(n=>set.add(n));
+    });
     return set;
+  }
+
+  // Each flap of the pressed base is 2 plies in (almost exactly) the same
+  // plane, so nothing in the exact positions says which one is on top.
+  // Display-only paper thickness: at the crossing point, each ply sits
+  // slightly to its own outer side. On a flap that's folding, the offset
+  // turns with it, which is what puts the other ply on top once it's over.
+  const PLY = 0.1;
+  function plyOffsets(frame, activeStep){
+    const out = {}, press = STEPS.findIndex(s=>s.type==='press');
+    if(stepIndex < press || (stepIndex===press && !activeStep)) return out;
+    const amount = PLY * (activeStep && activeStep.type==='press' ? activeStep.progress : 1);
+    const current = activeStep || STEPS[stepIndex-1];
+    CORNERS.forEach(corner=>{
+      const pair = EDGE_NAMES.filter(n=>EDGE_PTS[n].corner===corner).sort((a,b)=>frame[a].z-frame[b].z);
+      const turned = current.turned && current.turned.corner===corner ? current.turned : null;
+      pair.forEach((n,i)=>{
+        const rest = {x:0, y:0, z: i ? amount : -amount};
+        out[n] = { rest, tip: turned ? rotateAroundAxisAtOrigin(rest, turned.axis, turned.angle) : rest };
+      });
+    });
+    return out;
   }
 
   function applyFrame(frame, lift, activeStep){
     const liftPts = lift && lift.points, liftAmt = lift ? lift.amount : 0;
     function liftedY(name, p){ return (liftPts && liftPts.has(name)) ? p.y + liftAmt : p.y; }
+    const ply = plyOffsets(frame, activeStep);
     let vi = 0;
     PANELS.forEach(tri=>{
       tri.forEach(name=>{
-        const p = frame[name] || FLAT[name];
+        let p = frame[name] || FLAT[name];
+        if(ply[name]) p = vadd(p, tri.includes(EDGE_PTS[name].corner) ? ply[name].tip : ply[name].rest);
         positions[vi*3]=p.x; positions[vi*3+1]=liftedY(name,p); positions[vi*3+2]=p.z;
         vi++;
       });
@@ -503,9 +591,10 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     geometry.computeVertexNormals();
     const creased = madeCreasePoints(stepIndex, activeStep);
     LINE_PAIRS.forEach((name,i)=>{
-      const isSpoke = i < OUTER.length*2; // first OUTER.length segments (2 vertices each) are the Ctr-spokes; the rest are ring/boundary edges
+      const isSpoke = i < SPOKES.length*2; // first SPOKES.length segments (2 vertices each) are the Ctr-spokes; the rest are ring/boundary edges
       const drawName = (isSpoke && !creased.has(name)) ? 'Ctr' : name;
-      const p = frame[drawName] || FLAT[drawName];
+      let p = frame[drawName] || FLAT[drawName];
+      if(ply[drawName]) p = vadd(p, ply[drawName].rest);
       linePositions[i*3]=p.x; linePositions[i*3+1]=liftedY(drawName,p); linePositions[i*3+2]=p.z;
     });
     lineGeo.attributes.position.needsUpdate = true;
@@ -514,7 +603,7 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   // Whichever fold most recently completed (if any) determines whether
   // anything needs lifting in the current, settled/resting state.
   function currentLift(){
-    if(stepIndex>0 && STEPS[stepIndex-1].type==='fold'){
+    if(stepIndex>0 && STEPS[stepIndex-1].moving){
       return { points: new Set(STEPS[stepIndex-1].moving), amount: 0.3 };
     }
     return null;
@@ -660,9 +749,10 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     ALL.forEach(name => particles[name] = {...FLAT[name]});
     for(let i=0;i<n;i++){
       const step = STEPS[i];
-      if(step.type==='unfold') continue; // net no-op on the settled state
+      // A crease folded and already unfolded again leaves the shape as it was.
+      if(step.type==='unfold' || (i+1<n && STEPS[i+1].type==='unfold')) continue;
       if(step.needsRef) captureStepRef(step, particles);
-      for(let f=1; f<=24; f++) pbdFrameForStep(step, f/24, particles);
+      for(let f=1; f<=24; f++) frameForStep(step, f/24, particles);
     }
   }
 
@@ -686,8 +776,8 @@ button.primary:hover:not(:disabled){ background:#255e66; }
       let t = Math.min(1, (now-start)/duration);
       const te = easeInOut(t);
       const p = reverse ? (1-te) : te;
-      pbdFrameForStep(step, p, particles);
-      applyFrame(particles, step.type==='fold' ? { points: new Set(step.moving), amount: p*0.3 } : null, step);
+      frameForStep(step, p, particles);
+      applyFrame(particles, step.moving ? { points: new Set(step.moving), amount: p*0.3 } : null, step);
       updateDebugNote();
       if(t<1){ requestAnimationFrame(frame); return; }
       onDone();
@@ -697,7 +787,7 @@ button.primary:hover:not(:disabled){ background:#255e66; }
 
   function updateDebugNote(){
     let maxEdgeErr = 0;
-    constraints.forEach(([a,b,rest])=>{
+    RIGID_EDGES.forEach(([a,b,rest])=>{
       maxEdgeErr = Math.max(maxEdgeErr, Math.abs(dist(particles[a], particles[b]) - rest));
     });
     el.debugNote.innerHTML = `<b>Solver check:</b> max edge-length drift this frame: ${maxEdgeErr.toExponential(2)} (paper should never stretch — this should stay tiny)`;
@@ -712,14 +802,14 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     if(stepIndex>=total){
       el.stepCount.textContent='Complete';
       el.badge.textContent='Done'; el.badge.className='badge done';
-      el.instruction.textContent='The top-right corner was pulled to meet the bottom-right corner, and the top-left corner to meet the bottom-left corner — the whole model presses flat. Nothing else was told where to go; every point\'s final position was found by the solver.';
+      el.instruction.textContent='All 4 flaps are creased from the closed point out to the raw edge, each crease splitting its flap’s angle in half.';
       el.foldBtn.textContent='Replay'; setButtonDisabled(el.foldBtn, false);
-      el.stageCaption.textContent='preliminary base — pressed flat (solver-discovered)';
+      el.stageCaption.textContent='pressed base with 4 flaps creased';
     } else {
       const step = STEPS[stepIndex];
       el.stepCount.textContent = `Step ${stepIndex+1} of ${total}`;
       el.instruction.textContent = step.instruction;
-      el.foldBtn.textContent = step.type==='unfold' ? 'Unfold →' : step.type==='collapse' ? 'Collapse →' : step.type==='press' ? 'Press →' : step.type==='flip' ? 'Flip →' : 'Fold →';
+      el.foldBtn.textContent = step.type==='unfold' ? 'Unfold →' : step.type==='collapse' ? 'Collapse →' : step.type==='press' ? 'Press →' : step.type==='flip' ? 'Flip →' : step.type==='turn' ? 'Turn over →' : 'Fold →';
       setButtonDisabled(el.foldBtn, false);
       if(step.type==='collapse'){
         el.badge.textContent='3D collapse'; el.badge.className='badge collapse';
@@ -733,6 +823,12 @@ button.primary:hover:not(:disabled){ background:#255e66; }
       } else if(step.type==='flip'){
         el.badge.textContent='Flip'; el.badge.className='badge done';
         el.stageCaption.textContent='rigid 180° turn about the vertical crease';
+      } else if(step.type==='turn'){
+        el.badge.textContent='Turn over'; el.badge.className='badge done';
+        el.stageCaption.textContent='the whole model turns, nothing folds';
+      } else if(step.bring){
+        el.badge.textContent='Fold'; el.badge.className='badge valley';
+        el.stageCaption.textContent='outer edge to center line — crease bisects the angle';
       } else {
         el.badge.textContent='Fold'; el.badge.className='badge valley';
         el.stageCaption.textContent = `1 point driven (${step.drive}), ${step.moving.length-1} solved by trilateration`;
