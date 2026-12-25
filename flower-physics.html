@@ -576,7 +576,14 @@ button.primary:hover:not(:disabled){ background:#255e66; }
 
   function applyFrame(frame, lift, activeStep){
     const liftPts = lift && lift.points, liftAmt = lift ? lift.amount : 0;
-    function liftedY(name, p){ return (liftPts && liftPts.has(name)) ? p.y + liftAmt : p.y; }
+    // A crossing point rides on its raw edge, so it lifts in proportion to
+    // that edge's two ends — otherwise the edge would dip through the paper.
+    function liftShare(name){
+      const e = EDGE_PTS[name];
+      if(e) return liftShare(e.mid)*(1-e.t) + liftShare(e.corner)*e.t;
+      return liftPts && liftPts.has(name) ? 1 : 0;
+    }
+    function liftedY(name, p){ return p.y + liftAmt*liftShare(name); }
     const ply = plyOffsets(frame, activeStep);
     let vi = 0;
     PANELS.forEach(tri=>{
