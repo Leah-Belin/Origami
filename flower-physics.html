@@ -614,7 +614,289 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     if(p===1) step.settled = true;
   }
 
+  // ---- The lily -------------------------------------------------------------
+  // From here on each half-flap keeps its own set of points, because the next
+  // creases cut through all of its layers. Narrowing folds along the line from
+  // the closed point that halves the angle between a kite's side and its
+  // center line. Seen in the flat stack that is one straight line; on the
+  // paper it zigzags around the i point, crossing 6 earlier creases:
+  //   q  on i–corner    r  on i–n    s  on i–g
+  //   u  on i–h         t  on i–mid  w  on i–f
+  // A trailing 2 marks the copy belonging to the part that folds over, and j is
+  // i on that part's inner layer: a hair behind, so the 2 never share a depth.
+  const FOLD_TAN = Math.tan(Math.PI/16), CURLS = 20;
+  const DOWN_SPOTS = { Ctr:[0,0], c:[0,2*HINGE], f:[0,HINGE], i:[INSET,HINGE], n:[0,2*HINGE-50+EDGE_RUN], g:[0,HINGE],
+                       h:[0,50-EDGE_RUN*(Math.SQRT2-1)], m:[0,50] };
+  const CUTS = {};
+  [['q','c'],['r','n'],['s','g'],['u','h'],['t','m'],['w','f']].forEach(([k,b])=>{
+    const past = v => v[0]-FOLD_TAN*v[1], a = past(DOWN_SPOTS.i), t = a/(a-past(DOWN_SPOTS[b]));
+    CUTS[k] = { b, t };
+    DOWN_SPOTS[k] = [0,1].map(j=>DOWN_SPOTS.i[j]+(DOWN_SPOTS[b][j]-DOWN_SPOTS.i[j])*t);
+  });
+  // Above the height of q the petal is only its front and the 2 strips folded
+  // in behind it, and it can curl: a = center crease, b = side, z = raw edge.
+  const CURL_FROM = DOWN_SPOTS.q[1], CURL_LEN = 2*HINGE-CURL_FROM;
+  const onCurl = j => ({
+    a:[0, CURL_FROM+CURL_LEN*j/CURLS],
+    b:[DOWN_SPOTS.q[0]*(1-j/CURLS), CURL_FROM+CURL_LEN*j/CURLS],
+  });
+  const Z0 = (CURL_FROM-DOWN_SPOTS.n[1])/(2*HINGE-DOWN_SPOTS.n[1]);
+  const LILY_TRIS = [['Ctr','j','w2'],['w2','j','q2'],['Ctr','w','f'],['f','w','b0'],['f','b0','a0'],
+    ['i','r2','q2'],['r','n','z0'],['r','z0','b0'],
+    ['Ctr','t2','i'],['Ctr','m','t'],['i','t2','u2'],['t','m','h'],['t','h','u'],
+    ['i','u2','s2'],['u','h','g'],['u','g','s'],['i','s2','r2'],['s','g','n'],['s','n','r']];
+  for(let j=0;j<CURLS;j++) ['a','z'].forEach(k=>LILY_TRIS.push([k+j,'b'+j,'b'+(j+1)], [k+j,'b'+(j+1),k+(j+1)]));
+  // Where each of those points is on the unfolded sheet.
+  const mix = (a,b,t) => vadd(a, vscale(vsub(b,a), t));
+  const LILY_SHEET = {};
+  EDGE_NAMES.forEach(n=>{
+    const { corner:c, mid:m } = EDGE_PTS[n];
+    const P = { Ctr:FLAT.Ctr, c:FLAT[c], m:FLAT[m], n:FLAT[n], f:FLAT['f'+c], i:FLAT['i'+n], g:FLAT['g'+n], h:FLAT['h'+n] };
+    Object.keys(CUTS).forEach(k=>{ P[k] = P[k+'2'] = mix(P.i, P[CUTS[k].b], CUTS[k].t); });
+    P.j = P.i;
+    for(let j=0;j<=CURLS;j++){
+      const up = CURL_FROM/(2*HINGE), t = j/CURLS;
+      P['a'+j] = mix(FLAT.Ctr, P.c, up+(1-up)*t);
+      P['b'+j] = mix(P.q, P.c, t);
+      P['z'+j] = mix(P.n, P.c, Z0+(1-Z0)*t);
+    }
+    LILY_SHEET[n] = P;
+  });
+  // Every triangle faces the same way on the sheet, so white stays inside.
+  const facing = ([a,b,c]) => Math.sign(vcross(vsub(b,a), vsub(c,a)).y);
+  const SHEET_FACING = facing(PANELS[0].pts.map(k=>FLAT[k]));
+  const LILY_PANELS = EDGE_NAMES.flatMap(half=>LILY_TRIS.map(t=>({
+    half, pts: facing(t.map(k=>LILY_SHEET[half][k]))===SHEET_FACING ? t : [...t].reverse(),
+  })));
+  const LILY_EDGES = LILY_PANELS.flatMap(({half,pts})=>pts.map((a,k)=>{
+    const b = pts[(k+1)%3];
+    return { half, a, b, len:dist(LILY_SHEET[half][a], LILY_SHEET[half][b]) };
+  }));
+
+  // One half-flap's points in the flat stack; its side is folded over by
+  // `turn` (0 = not yet, 1 = flat on the center line).
+  function lilyFlat(stack, ctr, turnOf){
+    const rest = kiteRest(stack, ctr), out = {};
+    // On an outer face the 2 folded sides stop a hair short of each other;
+    // between pages they are pressed completely flat.
+    const ends = side => [EDGE_PTS[side[0]].corner, EDGE_PTS[side[side.length-1]].corner];
+    const outside = ends(stack.left).filter((c,k)=>c===ends(stack.right)[k]);
+    [...stack.left, ...stack.right].forEach(n=>{
+      const { corner:c, mid:m } = EDGE_PTS[n], turn = turnOf(c);
+      const P = { Ctr:rest.Ctr, c:rest[c], m:rest[m], n:rest[n], f:rest['f'+c], i:rest['i'+n], g:rest['g'+n], h:rest['h'+n] };
+      Object.keys(CUTS).forEach(k=>{ P[k] = P[k+'2'] = mix(P.i, P[CUTS[k].b], CUTS[k].t); });
+      for(let j=0;j<=CURLS;j++){
+        const up = CURL_FROM/(2*HINGE), t = j/CURLS;
+        P['a'+j] = mix(P.Ctr, P.c, up+(1-up)*t);
+        P['b'+j] = mix(P.q, P.c, t);
+        P['z'+j] = mix(P.n, P.c, Z0+(1-Z0)*t);
+      }
+      if(turn){
+        const side = Math.sign(P.i.x-ctr.x), toCorner = Math.sign(rest[c].z-rest[m].z);
+        const axis = vnorm({ x:side*FOLD_TAN*50, y:50, z:rest[c].z-ctr.z });
+        ['i', ...Object.keys(CUTS).map(k=>k+'2')].forEach(k=>{
+          P[k] = rotateAroundAxisAt(P[k], ctr, axis, -side*toCorner*turn*(outside.includes(c) ? 177 : 180)*Math.PI/180);
+        });
+      }
+      P.j = P.i;
+      out[n] = P;
+    });
+    return out;
+  }
+
+  // Opening the flower bends many creases at once, so it is solved: find the
+  // points that keep every side of every triangle at its true length. The
+  // flower has the same shape 8 times over (mirrored), so one half-flap in its
+  // own 45° wedge is enough, and staying inside the wedge keeps it clear of
+  // its neighbors. x points out along the petal, y up, z toward the wedge's
+  // other side.
+  const deg = Math.PI/180, OPEN_FROM = 0.5, OPEN_TO = 12, PETAL_FLAT_AT = OPEN_TO, STRIP_GAP = 0.22;
+  const SOLVED = ['i','s','u','t','g','h'];
+  const LENGTHS = ['Ctr i','i q','i r','i s','r s','i u','s u','i t','u t','Ctr t','Ctr m','t m','m h','h u','t h','h g','g s','u g','g n','s n','r g'].map(e=>{
+    const [a,b] = e.split(' '), S = LILY_SHEET.BN;
+    return [a, b, dist(S[a], S[b])];
+  });
+  // The petal itself: leaning out by `lean`, still creased down its middle
+  // until it flattens, then curled outward by `curl`.
+  function petalPose(lean, curl){
+    const spread = (22.5 + 67.5*Math.min(1, (lean/deg-OPEN_FROM)/(PETAL_FLAT_AT-OPEN_FROM)))*deg;
+    const along = { x:Math.sin(lean), y:Math.cos(lean), z:0 }, out = { x:Math.cos(lean), y:-Math.sin(lean), z:0 };
+    const wide = vadd(vscale(out, Math.cos(spread)), { x:0, y:0, z:Math.sin(spread) });
+    const inward = vcross(wide, along);
+    const put = (k,gap=0) => { const [x,y] = DOWN_SPOTS[k]; return vadd(vadd(vscale(along,y), vscale(wide,x)), vscale(inward,gap)); };
+    const P = { Ctr:put('Ctr'), f:put('f'), w:put('w'), q:put('q'), r:put('r'), n:put('n',STRIP_GAP) };
+    let center = vscale(along, CURL_FROM);
+    for(let j=0;j<=CURLS;j++){
+      const turned = t => curl*(0.38*Math.min(1,t/0.2)+0.62*Math.pow(t,1.2)), here = turned(j/CURLS);
+      const back = vadd(vscale(inward, Math.cos(here)), vscale(along, Math.sin(here)));
+      P['a'+j] = center;
+      P['b'+j] = vadd(center, vscale(wide, onCurl(j).b[0]));
+      P['z'+j] = vadd(center, vscale(back, STRIP_GAP*(1-j/CURLS)));
+      const step = turned((j+0.5)/CURLS);
+      center = vadd(center, vscale(vsub(vscale(along, Math.cos(step)), vscale(inward, Math.sin(step))), CURL_LEN/CURLS));
+    }
+    return { P, along, wide, inward };
+  }
+  function unpackHalf(v, P){
+    const Q = {...P};
+    SOLVED.forEach((k,j)=>{ Q[k] = { x:v[3*j], y:v[3*j+1], z:v[3*j+2] }; });
+    Q.m = { x:v[18]*Math.SQRT1_2, y:v[19], z:v[18]*Math.SQRT1_2 };
+    return Q;
+  }
+  // How far a guess is from being right: wrong lengths first, then (gently)
+  // points outside the wedge or layers in the wrong order.
+  function lilyMisfit(v, pose){
+    const Q = unpackHalf(v, pose.P), r = LENGTHS.map(([a,b,len])=>dist(Q[a],Q[b])-len);
+    const line = vnorm(pose.P.q), side = vnorm(vsub(pose.wide, vscale(line, vdot(pose.wide,line))));
+    SOLVED.forEach(k=>{
+      if(k!=='i') r.push(2*Math.min(0, Q[k].z-0.05));
+      r.push(2*Math.min(0, (Q[k].x-Q[k].z)*Math.SQRT1_2-0.05));
+    });
+    r.push(2*Math.min(0, v[18]));
+    ['t','u','s'].forEach(k=>r.push(0.002*vdot(Q[k],pose.inward), 0.002*vdot(Q[k],side)));
+    ['g','h','m'].forEach(k=>r.push(0.5*Math.min(0, vdot(Q[k],pose.inward)-0.3)));
+    r.push(0.5*Math.min(0, -vdot(Q.i,pose.inward)-0.6));
+    return r;
+  }
+  // Solves a small set of linear equations by elimination.
+  function solveLinear(A, b){
+    const n = b.length;
+    for(let i=0;i<n;i++){
+      let best = i;
+      for(let r=i+1;r<n;r++) if(Math.abs(A[r][i])>Math.abs(A[best][i])) best = r;
+      [A[i],A[best]] = [A[best],A[i]]; [b[i],b[best]] = [b[best],b[i]];
+      for(let r=i+1;r<n;r++){
+        const k = A[r][i]/A[i][i];
+        if(!k) continue;
+        for(let c=i;c<n;c++) A[r][c] -= k*A[i][c];
+        b[r] -= k*b[i];
+      }
+    }
+    const x = new Array(n);
+    for(let i=n-1;i>=0;i--){
+      let sum = b[i];
+      for(let c=i+1;c<n;c++) sum -= A[i][c]*x[c];
+      x[i] = sum/A[i][i];
+    }
+    return x;
+  }
+  // Least squares (Levenberg–Marquardt): nudges the guess `v` until the misfit
+  // stops shrinking. Knows nothing about origami.
+  function leastSquares(v, misfit){
+    const sq = r => r.reduce((t,e)=>t+e*e, 0);
+    let damp = 1e-3, r = misfit(v), err = sq(r);
+    for(let round=0; round<60 && err>1e-13; round++){
+      const J = v.map((_,j)=>{ const w=[...v]; w[j]+=1e-6; return misfit(w).map((e,k)=>(e-r[k])/1e-6); });
+      const A = J.map((a,i)=>J.map((b,j)=>a.reduce((t,e,k)=>t+e*b[k],0) + (i===j?damp:0)));
+      const move = solveLinear(A, J.map(a=>-a.reduce((t,e,k)=>t+e*r[k],0)));
+      const next = v.map((e,j)=>e+move[j]), nr = misfit(next), ne = sq(nr);
+      if(ne<err){
+        const done = (err-ne)/err < 1e-7;
+        v = next; r = nr; err = ne; damp = Math.max(1e-9, damp/4);
+        if(done) break;
+      } else { damp *= 6; if(damp>1e6) break; }
+    }
+    return v;
+  }
+  // The whole opening, solved once in half-degree steps, each starting from
+  // the one before, then looked up.
+  let openings = null;
+  function solveOpenings(){
+    const first = petalPose(OPEN_FROM*deg, 0), { along, wide, inward } = first;
+    const at = ([x,y],gap) => vadd(vadd(vscale(along,y), vscale(wide,x)), vscale(inward,gap)), F = DOWN_SPOTS;
+    const line = vnorm(first.P.q), side = at(F.i,0);
+    const guess = { i:vadd(vsub(vscale(line, 2*vdot(side,line)), side), vscale(inward,-0.6)),
+      s:at(F.s,0.1), u:at(F.u,0.1), t:at(F.t,0.1), g:at(F.g,0.3), h:at(F.h,0.4) };
+    let v = [...SOLVED.flatMap(k=>[guess[k].x,guess[k].y,guess[k].z]), 0.4, 50];
+    openings = [];
+    for(let a=OPEN_FROM; a<=OPEN_TO+1e-9; a+=0.5){
+      const pose = petalPose(a*deg, 0);
+      v = leastSquares(v, w=>lilyMisfit(w, pose));
+      openings.push(v);
+    }
+  }
+  function openHalf(leanDeg, curl){
+    if(!openings) solveOpenings();
+    const spot = Math.min(openings.length-1, (leanDeg-OPEN_FROM)/0.5), k = Math.min(openings.length-2, Math.floor(spot));
+    const v = openings[k].map((e,j)=>e+(openings[k+1][j]-e)*(spot-k));
+    const { P, inward } = petalPose(leanDeg*deg, curl), Q = unpackHalf(v, P);
+    Q.q = Q.b0; Q.c = Q['a'+CURLS];
+    Object.keys(CUTS).forEach(name=>{ Q[name+'2'] = Q[name]; });
+    // Paper has thickness: at the fold, the lower layer wraps around the petal's
+    // edge, so its folded part lies outside the petal and the rest inside it.
+    const atDepth = (q,low,high) => { const d = vdot(q,inward); return vadd(q, vscale(inward, Math.max(low, Math.min(high,d))-d)); };
+    Q.t2 = atDepth(Q.t,-9,-0.15); Q.r2 = atDepth(Q.r,-9,-0.06); Q.j = vadd(Q.i, vscale(inward,0.3));
+    Q.r = atDepth(Q.r,0.05,9); Q.s = atDepth(Q.s,0.08,9); Q.u = atDepth(Q.u,0.12,9); Q.t = atDepth(Q.t,0.18,9);
+    return Q;
+  }
+
+  // Which way round each half-flap ends up once the layers are spread evenly:
+  // the direction its page points, and which side of it the petal is on.
+  function pageAngles(stack){
+    const out = {};
+    ['right','left'].forEach(sideName=>stack[sideName].forEach((n,k)=>{
+      const right = sideName==='right', to = (-67.5+45*k)*deg;
+      const cornerInFront = k%2===1; // the frontmost pair shares a corner
+      out[n] = { from: right ? 0 : Math.PI, to: right ? to : Math.PI-to, toCorner: (right ? 1 : -1)*(cornerInFront ? 1 : -1) };
+    }));
+    return out;
+  }
+  // The full flower from one solved half-flap.
+  function lilyRound(stack, ctr, half){
+    const angles = pageAngles(stack), out = {};
+    Object.keys(angles).forEach(n=>{
+      const { to, toCorner } = angles[n], petal = to+toCorner*22.5*deg;
+      const ox = Math.cos(petal), oz = Math.sin(petal), sx = Math.sin(petal)*toCorner, sz = -Math.cos(petal)*toCorner;
+      out[n] = {};
+      Object.keys(half).forEach(k=>{ const q = half[k]; out[n][k] = { x:ctr.x+q.x*ox+q.z*sx, y:ctr.y+q.y, z:ctr.z+q.x*oz+q.z*sz }; });
+    });
+    return out;
+  }
+
+  const LILY_MOVES = {
+    narrow(step, p, ctr){ return lilyFlat(step.before, ctr, c=>c===step.flap ? p : step.before.narrow[c] ? 1 : 0); },
+    // Whole pages turn about the center line, landing on the finished stack.
+    page(step, p, ctr){ return lilyTurn(step, p, ctr, new Set(step.before.left.slice(-2))); },
+    turn(step, p, ctr){ return lilyTurn(step, p, ctr, null); },
+    // All 8 pages swing around the center line until they are evenly spaced.
+    fan(step, p, ctr){
+      const flat = lilyFlat(step.before, ctr, ()=>1), round = lilyRound(step.before, ctr, openHalf(OPEN_FROM, 0));
+      const angles = pageAngles(step.before), out = {};
+      Object.keys(angles).forEach(n=>{
+        const { from, to } = angles[n], swing = (to-from)*p;
+        const spin = (q,a) => rotateAroundAxisAt(q, ctr, {x:0,y:1,z:0}, -a);
+        out[n] = {};
+        Object.keys(flat[n]).forEach(k=>{
+          out[n][k] = spin(mix(flat[n][k], spin(round[n][k], from-to), p), swing);
+        });
+      });
+      return out;
+    },
+    open(step, p, ctr){ return lilyRound(step.before, ctr, openHalf(OPEN_FROM+(OPEN_TO-OPEN_FROM)*p, 0)); },
+    curl(step, p, ctr){ return lilyRound(step.before, ctr, openHalf(OPEN_TO, 130*deg*p)); },
+  };
+  function lilyTurn(step, p, ctr, pages){
+    const done = c => step.before.narrow[c] ? 1 : 0;
+    const from = lilyFlat(step.before, ctr, done), to = lilyFlat(step.after, ctr, done);
+    const axis = { x:0, y:2*HINGE, z:0 };
+    if(pages) pages.forEach(n=>{ axis.z += (from[n].c.z-ctr.z)/2; });
+    Object.keys(from).forEach(n=>{
+      if(pages && !pages.has(n)){
+        Object.keys(from[n]).forEach(k=>{ from[n][k] = mix(from[n][k], to[n][k], p); });
+        return;
+      }
+      Object.keys(from[n]).forEach(k=>{
+        const turn = a => rotateAroundAxisAt(from[n][k], ctr, axis, a);
+        from[n][k] = vadd(turn(p*Math.PI), vscale(vsub(to[n][k], turn(Math.PI)), p));
+      });
+    });
+    return from;
+  }
+  let lilyPose = null;
+
   function frameForStep(step, p, points){
+    if(step.lily){ lilyPose = LILY_MOVES[step.lily](step, p, step.ref.Ctr); return; }
+    lilyPose = null;
     if(step.kite){ kiteFrame(step, p, points); return; }
     basicFrame(step, p, points);
     if(step.type!=='turn') placeSubPoints(points);
@@ -769,6 +1051,17 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     { type:'unfold', label:'Unfold', instruction:'Unfold.' },
     { type:'petal', kite:'petal', flap:'A', needsRef:true, label:'Squash 4th kite', instruction:'Lift the tip up to the closed point, let the sides fold in, and press flat.' },
     { type:'fold', kite:'down', flap:'A', needsRef:true, label:'Fold tip down', instruction:'Fold the tip back down.' },
+    { type:'fold', lily:'narrow', flap:'A', needsRef:true, label:'Narrow 1st side', instruction:'Now make the stem thinner. Fold the left and right corners in to the center line. The creases start at the closed point.' },
+    { type:'turn', lily:'turn', needsRef:true, label:'Turn over', instruction:'Turn the whole model over.' },
+    { type:'fold', lily:'narrow', flap:'C', needsRef:true, label:'Narrow 2nd side', instruction:'Fold both corners in to the center line on this side too.' },
+    { type:'page', lily:'page', needsRef:true, label:'Turn page', instruction:'Turn the top two layers on the left over to the right to uncover a side that is still wide.' },
+    { type:'fold', lily:'narrow', flap:'D', needsRef:true, label:'Narrow 3rd side', instruction:'Fold both corners in to the center line.' },
+    { type:'turn', lily:'turn', needsRef:true, label:'Turn over', instruction:'Turn the whole model over.' },
+    { type:'page', lily:'page', needsRef:true, label:'Turn page', instruction:'Turn the top two layers on the left over to the right to uncover the last side.' },
+    { type:'fold', lily:'narrow', flap:'B', needsRef:true, label:'Narrow 4th side', instruction:'Fold both corners in to the center line. The folding is done; now it becomes a flower.' },
+    { type:'shape', lily:'fan', needsRef:true, label:'Spread layers', instruction:'Hold the closed point and spread the layers out evenly, so there is a petal on each of the four sides.' },
+    { type:'shape', lily:'open', needsRef:true, label:'Open petals', instruction:'Gently pull the four petals outward. The stem opens a little and each petal flattens.' },
+    { type:'shape', lily:'curl', needsRef:true, label:'Curl petals', instruction:'Curl each petal outward and down. Rolling it around a pencil works well.' },
   ];
 
   // Work out the stack before and after every step from the first kite fold on.
@@ -776,12 +1069,15 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   STEPS.slice(KITE_START).reduce((before, step)=>{
     const after = { left:[...before.left], right:[...before.right], petal:{...before.petal} };
     if(step.type==='turn'){ after.left = [...before.right].reverse(); after.right = [...before.left].reverse(); }
-    if(step.kite==='page') after.right.push(...after.left.splice(-2).reverse());
+    if((step.kite || step.lily)==='page') after.right.push(...after.left.splice(-2).reverse());
     if(step.kite==='petal') after.petal[step.flap] = 'up';
     if(step.kite==='down') after.petal[step.flap] = 'down';
+    after.narrow = {...before.narrow};
+    if(step.lily==='narrow') after.narrow[step.flap] = true;
     step.before = before; step.after = after;
     return after;
-  }, { left:['BN','AN','AW','DW'], right:['BE','CE','CS','DS'], petal:{} }); // as the 4 squash folds leave it
+  }, { left:['BN','AN','AW','DW'], right:['BE','CE','CS','DS'], petal:{}, narrow:{} }); // as the 4 squash folds leave it
+  const LILY_START = STEPS.findIndex(s=>s.lily);
 
   // ==========================================================================
   // Three.js scene — identical to the formula-based page.
@@ -816,8 +1112,16 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     LINES.push({ a:m, b:h }, { a:h, b:g }, { a:g, b:n }, { a:n, b:c });
   });
 
+  // The same creases for the lily, cut where the new one crosses them.
+  const LILY_LINES = EDGE_NAMES.flatMap(half=>{
+    const c = EDGE_PTS[half].corner, list = ['Ctr m','Ctr f','f a0','Ctr i','i r2','r n','i q2','i u2','u h','i t2','t m','i w2','w f','i s2','s g','m h','h g','g n','n z0'];
+    for(let j=0;j<CURLS;j++) ['a','b','z'].forEach(k=>list.push(`${k}${j} ${k}${j+1}`));
+    const fold = ['Ctr w','w b0','Ctr t','t u','u s','s r','r b0'];
+    return [...list, ...fold].map(e=>{ const [a,b] = e.split(' '); return { half, a, b, narrow: fold.includes(e) ? c : null }; });
+  });
+
   const geometry = new THREE.BufferGeometry();
-  const positions = new Float32Array(PANELS.length * 3 * 3);
+  const positions = new Float32Array(Math.max(PANELS.length, LILY_PANELS.length) * 3 * 3);
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
 
   const colorUniforms = { uFront: { value: new THREE.Color(...WHITE) }, uBack: { value: new THREE.Color(...RED) } };
@@ -833,7 +1137,7 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   const paperMesh = new THREE.Mesh(geometry, paperMat);
   group.add(paperMesh);
 
-  const linePositions = new Float32Array(LINES.length * 6);
+  const linePositions = new Float32Array(Math.max(LINES.length, LILY_LINES.length) * 6);
   const lineGeo = new THREE.BufferGeometry();
   lineGeo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
   const lineMat = new THREE.LineBasicMaterial({ color: 0x20242A, transparent:true, opacity:0.4 });
@@ -916,7 +1220,26 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     return out;
   }
 
+  function applyLily(activeStep){
+    let v = 0;
+    LILY_PANELS.forEach(({half,pts})=>pts.forEach(k=>{ const p = lilyPose[half][k]; positions[v++]=p.x; positions[v++]=p.y; positions[v++]=p.z; }));
+    geometry.setDrawRange(0, v/3);
+    geometry.attributes.position.needsUpdate = true;
+    geometry.computeVertexNormals();
+    const narrow = (activeStep || STEPS[stepIndex-1]).after.narrow;
+    v = 0;
+    LILY_LINES.forEach(line=>{
+      const shown = !line.narrow || narrow[line.narrow];
+      [line.a, shown ? line.b : line.a].forEach(k=>{ const p = lilyPose[line.half][k]; linePositions[v++]=p.x; linePositions[v++]=p.y; linePositions[v++]=p.z; });
+    });
+    lineGeo.setDrawRange(0, v/3);
+    lineGeo.attributes.position.needsUpdate = true;
+  }
+
   function applyFrame(frame, lift, activeStep){
+    if(lilyPose){ applyLily(activeStep); return; }
+    geometry.setDrawRange(0, PANELS.length*3);
+    lineGeo.setDrawRange(0, LINES.length*2);
     const liftPts = lift && lift.points, liftAmt = lift ? lift.amount : 0;
     // A crossing point rides on its raw edge, so it lifts in proportion to
     // that edge's two ends — otherwise the edge would dip through the paper.
@@ -1122,12 +1445,13 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   // keeps every free point on the correct, continuously-tracked branch.
   function settleUpToStep(n){
     ALL.forEach(name => particles[name] = {...FLAT[name]});
+    lilyPose = null;
     for(let i=0;i<n;i++){
       const step = STEPS[i];
       // A crease folded and already unfolded again leaves the shape as it was.
       if(step.type==='unfold' || (!step.kite && i+1<n && STEPS[i+1].type==='unfold')) continue;
       if(step.needsRef) captureStepRef(step, particles);
-      if(step.kite){
+      if(step.kite || step.lily){
         // These are worked out directly, so the end pose needs no lead-up.
         frameForStep(step, 1, particles);
         if(i+1<n && STEPS[i+1].type==='unfold') frameForStep(step, 0, particles);
@@ -1151,7 +1475,7 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   }
 
   function animateStep(step, reverse, onDone){
-    const isSlow = step.type==='collapse' || step.type==='press' || step.type==='squash' || step.type==='petal';
+    const isSlow = step.type==='collapse' || step.type==='press' || step.type==='squash' || step.type==='petal' || step.type==='shape';
     const duration = reducedMotion ? 1 : (isSlow ? 1800 : 900);
     const start = performance.now();
     function frame(now){
@@ -1169,7 +1493,8 @@ button.primary:hover:not(:disabled){ background:#255e66; }
 
   function updateDebugNote(){
     let maxEdgeErr = 0;
-    RIGID_EDGES.forEach(([a,b,rest])=>{
+    if(lilyPose) LILY_EDGES.forEach(({half,a,b,len})=>{ maxEdgeErr = Math.max(maxEdgeErr, Math.abs(dist(lilyPose[half][a], lilyPose[half][b]) - len)); });
+    else RIGID_EDGES.forEach(([a,b,rest])=>{
       maxEdgeErr = Math.max(maxEdgeErr, Math.abs(dist(particles[a], particles[b]) - rest));
     });
     el.debugNote.innerHTML = `<b>Solver check:</b> max edge-length drift this frame: ${maxEdgeErr.toExponential(2)} (paper should never stretch — this should stay tiny)`;
@@ -1184,14 +1509,14 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     if(stepIndex>=total){
       el.stepCount.textContent='Complete';
       el.badge.textContent='Done'; el.badge.className='badge done';
-      el.instruction.textContent='All 4 kites are folded into long diamonds, with every point hanging down.';
+      el.instruction.textContent='You’ve folded a lily.';
       el.foldBtn.textContent='Replay'; setButtonDisabled(el.foldBtn, false);
-      el.stageCaption.textContent='all 4 kites folded';
+      el.stageCaption.textContent='finished lily';
     } else {
       const step = STEPS[stepIndex];
       el.stepCount.textContent = `Step ${stepIndex+1} of ${total}`;
       el.instruction.textContent = step.instruction;
-      el.foldBtn.textContent = step.type==='unfold' ? 'Unfold →' : step.type==='collapse' ? 'Collapse →' : step.type==='press' ? 'Press →' : step.type==='flip' ? 'Flip →' : step.type==='turn' ? 'Turn over →' : step.type==='squash' || step.type==='petal' ? 'Squash →' : step.type==='page' ? 'Turn page →' : 'Fold →';
+      el.foldBtn.textContent = step.type==='unfold' ? 'Unfold →' : step.type==='collapse' ? 'Collapse →' : step.type==='press' ? 'Press →' : step.type==='flip' ? 'Flip →' : step.type==='turn' ? 'Turn over →' : step.type==='squash' || step.type==='petal' ? 'Squash →' : step.type==='page' ? 'Turn page →' : step.type==='shape' ? 'Shape →' : 'Fold →';
       setButtonDisabled(el.foldBtn, false);
       if(step.type==='collapse'){
         el.badge.textContent='3D collapse'; el.badge.className='badge collapse';
@@ -1217,6 +1542,12 @@ button.primary:hover:not(:disabled){ background:#255e66; }
       } else if(step.type==='petal'){
         el.badge.textContent='Squash'; el.badge.className='badge collapse';
         el.stageCaption.textContent='the tip goes up to the closed point and the sides fold in';
+      } else if(step.type==='shape'){
+        el.badge.textContent='Shape'; el.badge.className='badge collapse';
+        el.stageCaption.textContent = { fan:'the layers spread out around the stem', open:'every crease moves together, solved so the paper never stretches', curl:'the petals bend without stretching' }[step.lily];
+      } else if(step.lily){
+        el.badge.textContent='Fold'; el.badge.className='badge valley';
+        el.stageCaption.textContent='both corners to the center line';
       } else if(step.kite){
         el.badge.textContent='Fold'; el.badge.className='badge valley';
         el.stageCaption.textContent = step.kite==='crease' ? 'both lower edges to the center line' : 'the tip folds back down';
@@ -1252,6 +1583,7 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   function reset(){
     stepIndex = 0; animating = false;
     ALL.forEach(n => particles[n] = {...FLAT[n]});
+    lilyPose = null;
     applyFrame(particles);
     updatePanel();
   }
@@ -1290,6 +1622,7 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   });
 
   window.__particles = particles;
+  Object.defineProperty(window, '__lily', { get:()=>lilyPose });
   window.__COLLAPSED_REFERENCE = COLLAPSED_REFERENCE;
   window.__group = group;
   window.__renderNow = ()=>renderer.render(scene, camera);
