@@ -346,6 +346,46 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     step.turned = { corner, axis, angle: p*CLOSED };
   }
 
+  // The 2 crossing points of a flap (the one lying lower and the one lying
+  // higher), and the center line they swing about, signed so that a positive
+  // angle lifts toward the front (+z).
+  function flapGeometry(ref, corner){
+    const [low, high] = EDGE_NAMES.filter(n=>EDGE_PTS[n].corner===corner).sort((a,b)=>ref[a].z-ref[b].z);
+    const mids = vscale(vadd(ref[EDGE_PTS[low].mid], ref[EDGE_PTS[high].mid]), 0.5);
+    const along = vsub(mids, ref.Ctr);
+    let axis = vscale(along, 1/dist(mids, ref.Ctr));
+    if(rotateAroundAxisAt(ref[high], ref.Ctr, axis, 0.05).z < ref[high].z) axis = vscale(axis, -1);
+    return { low, high, axis, along, tipLength: dist(FLAT.Ctr, FLAT[corner]) };
+  }
+
+  // How far `name` can swing over the center line before it comes to rest on
+  // the topmost layer already lying on the other side.
+  const LAYER_GAP = 0.35;
+  function swingAngle(ref, name, axis){
+    const rel = vsub(ref[name], ref.Ctr);
+    const foot = vadd(ref.Ctr, vscale(axis, vdot(rel, axis)));
+    const radius = dist(ref[name], foot);
+    const side = Math.sign(ref[name].x - foot.x);
+    const under = EDGE_NAMES.filter(n => n!==name && Math.sign(ref[n].x - foot.x) === -side);
+    const restZ = Math.max(...under.map(n => ref[n].z)) + LAYER_GAP;
+    return Math.PI - Math.asin((ref[name].z - foot.z)/radius) - Math.asin((restZ - foot.z)/radius);
+  }
+
+  // "Turn this page": the upper half of a squashed kite turns over the center
+  // line onto its other half, uncovering the flap beneath. The tip settles
+  // onto the center line, where the page can turn about it without bending.
+  function pageFrame(step, p, points){
+    const ref = step.ref, corner = step.page;
+    const { high, axis, along, tipLength } = flapGeometry(ref, corner);
+    const angle = p*swingAngle(ref, high, axis);
+    const onLine = vadd(ref.Ctr, vscale(along, tipLength/Math.hypot(along.x, along.y, along.z)));
+    const settle = Math.min(1, p*6);
+    ALL.forEach(n => points[n] = {...ref[n]});
+    points[high] = rotateAroundAxisAt(ref[high], ref.Ctr, axis, angle);
+    points[corner] = vadd(ref[corner], vscale(vsub(onLine, ref[corner]), settle));
+    step.paging = { high, axis, angle, settle };
+  }
+
   // "Squash this flap": opens the flap at `step.squash` and flattens it into
   // a kite. The ply lying against the model keeps its inner half where it is.
   // The upper ply's inner half swings over the center line to the other side.
@@ -353,17 +393,11 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   // moment it is the mirror image of the center line in the plane through
   // those 2 creases. So the old outer edge comes down exactly onto the center
   // line, with no solving and nothing stretched.
-  // Stops just short of flat so the kite rests on the flap beneath it.
-  const SQUASHED = 176.5*Math.PI/180;
+  // Stops just short of flat so the kite rests on the paper beneath it.
   function squashFrame(step, p, points){
     const ref = step.ref, corner = step.squash;
-    const [low, high] = EDGE_NAMES.filter(n=>EDGE_PTS[n].corner===corner).sort((a,b)=>ref[a].z-ref[b].z);
-    const mids = vscale(vadd(ref[EDGE_PTS[low].mid], ref[EDGE_PTS[high].mid]), 0.5);
-    let axis = vsub(mids, ref.Ctr);
-    axis = vscale(axis, 1/dist(mids, ref.Ctr));
-    if(rotateAroundAxisAt(ref[low], ref.Ctr, axis, 0.05).z < ref[low].z) axis = vscale(axis, -1);
-    const along = vsub(mids, ref.Ctr);
-    const tipLength = dist(FLAT.Ctr, FLAT[corner]);
+    const { low, high, axis, along, tipLength } = flapGeometry(ref, corner);
+    const landed = swingAngle(ref, low, axis);
     const lowDir = vsub(ref[low], ref.Ctr);
     function pose(angle){
       const swung = rotateAroundAxisAt(ref[low], ref.Ctr, axis, angle);
@@ -375,17 +409,24 @@ button.primary:hover:not(:disabled){ background:#255e66; }
       const k = 2*vdot(m, n)/vdot(n, n);
       return { swung, tip: vadd(ref.Ctr, vsub(m, vscale(n, k))) };
     }
-    const start = pose(0), now = pose(p*SQUASHED);
+    const start = pose(0), now = pose(p*landed);
     // The pressed base's plies sit a hair apart; fade that out as they open.
     const gap = Math.max(0, 1-p);
     ALL.forEach(n => points[n] = {...ref[n]});
     points[high] = vadd(now.swung, vscale(vsub(ref[high], start.swung), gap));
-    points[corner] = vadd(now.tip, vscale(vsub(ref[corner], start.tip), gap));
+    const tip = vadd(now.tip, vscale(vsub(ref[corner], start.tip), gap));
+    // Resting on layers leaves the tip standing a little proud; over the last
+    // stretch it settles to one layer above the center line. Both spots are
+    // the same distance from each crease, so this doesn't stretch the paper.
+    const onLine = vadd(ref.Ctr, vscale(along, tipLength/Math.hypot(along.x, along.y, along.z)));
+    const settled = vadd(onLine, {x:0, y:0, z:LAYER_GAP});
+    points[corner] = vadd(tip, vscale(vsub(settled, tip), Math.pow(p, 60)));
     step.progress = p;
   }
 
   function frameForStep(step, p, points){
     if(step.squash){ squashFrame(step, p, points); return; }
+    if(step.page){ pageFrame(step, p, points); return; }
     if(step.bring){ edgeFoldFrame(step, p, points); return; }
     if(step.type==='turn'){
       ALL.forEach(n => points[n] = rotateAroundAxisAt(step.ref[n], step.ref.Ctr, {x:0,y:1,z:0}, p*Math.PI));
@@ -505,7 +546,13 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     { type:'unfold', label:'Unfold', instruction:'Unfold.' },
     { type:'fold', bring:['Ctr','A'], needsRef:true, label:'Crease back right', instruction:'And the last flap: slanted outer edge over to the center line.' },
     { type:'unfold', label:'Unfold', instruction:'Unfold. All 4 flaps are creased.' },
-    { type:'squash', squash:'A', needsRef:true, label:'Squash fold', instruction:'Lift the right flap, open it up, and flatten it. The creases you just made become the two sides of a kite, and the flap’s old outer edge comes down onto the center line.' },
+    { type:'squash', squash:'A', needsRef:true, label:'Squash 1st flap', instruction:'Lift the right flap, open it up, and flatten it. The creases you just made become the two sides of a kite, and the flap’s old outer edge comes down onto the center line.' },
+    { type:'page', page:'A', needsRef:true, label:'Turn page', instruction:'Turn the left half of the kite over to the right, like the page of a book. That uncovers the left flap.' },
+    { type:'squash', squash:'B', needsRef:true, label:'Squash 2nd flap', instruction:'Squash the left flap the same way: lift it, open it, and flatten it into a kite.' },
+    { type:'turn', needsRef:true, label:'Turn over', instruction:'Turn the whole model over, left to right. The last two flaps are on this side.' },
+    { type:'squash', squash:'C', needsRef:true, label:'Squash 3rd flap', instruction:'Lift the right flap, open it, and flatten it into a kite.' },
+    { type:'page', page:'C', needsRef:true, label:'Turn page', instruction:'Turn the left half of this kite over to the right to uncover the last flap.' },
+    { type:'squash', squash:'D', needsRef:true, label:'Squash 4th flap', instruction:'Squash the last flap the same way.' },
   ];
 
   // ==========================================================================
@@ -604,11 +651,28 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     const amount = PLY * (activeStep && activeStep.type==='press' ? activeStep.progress : 1);
     const current = activeStep || STEPS[stepIndex-1];
     // A squashed flap's 2 plies lie side by side, so they need no spacing.
-    const spacing = {};
+    const spacing = {}, paged = new Set(STEPS.slice(0, stepIndex).filter(s=>s.page).map(s=>s.page));
     STEPS.slice(0, stepIndex).forEach(s=>{ if(s.squash) spacing[s.squash] = 0; });
     if(activeStep && activeStep.squash) spacing[activeStep.squash] = 1 - activeStep.progress;
     CORNERS.forEach(corner=>{
       const room = amount * (corner in spacing ? spacing[corner] : 1);
+      // A kite closed like a book has 2 panels folded together at each of its
+      // creases. Whichever of the corner and the edge midpoint lies higher at
+      // the center line tells which of the 2 panels is on top.
+      const paging = activeStep && activeStep.page===corner ? activeStep.paging : null;
+      if(paging || paged.has(corner)){
+        EDGE_NAMES.filter(n=>EDGE_PTS[n].corner===corner).forEach(n=>{
+          let up;
+          if(paging) up = rotateAroundAxisAtOrigin({x:0, y:0, z:PLY*paging.settle}, paging.axis, n===paging.high ? paging.angle : 0);
+          else {
+            const mid = frame[EDGE_PTS[n].mid];
+            const tipZ = frame.Ctr.z + (frame[corner].z-frame.Ctr.z)*Math.SQRT1_2;
+            up = {x:0, y:0, z: tipZ > mid.z ? PLY : -PLY};
+          }
+          out[n] = { tip: up, rest: vscale(up, -1) };
+        });
+        return;
+      }
       const pair = EDGE_NAMES.filter(n=>EDGE_PTS[n].corner===corner).sort((a,b)=>frame[a].z-frame[b].z);
       const turned = current.turned && current.turned.corner===corner ? current.turned : null;
       pair.forEach((n,i)=>{
@@ -642,11 +706,24 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     geometry.attributes.position.needsUpdate = true;
     geometry.computeVertexNormals();
     const creased = madeCreasePoints(stepIndex, activeStep);
+    const openKites = new Set();
+    [...STEPS.slice(0, stepIndex), ...(activeStep ? [activeStep] : [])].forEach(s=>{
+      if(s.squash && (s!==activeStep || s.progress > 0.95)) openKites.add(s.squash);
+      if(s.page) openKites.delete(s.page);
+    });
     LINE_PAIRS.forEach((name,i)=>{
       const isSpoke = i < SPOKES.length*2; // first SPOKES.length segments (2 vertices each) are the Ctr-spokes; the rest are ring/boundary edges
       const drawName = (isSpoke && !creased.has(name)) ? 'Ctr' : name;
       let p = frame[drawName] || FLAT[drawName];
       if(ply[drawName]) p = vadd(p, ply[drawName].rest);
+      // An open kite's center crease lies in the shallow valley between its 2
+      // halves; raise it a hair to the outside so they don't hide it.
+      const kite = isSpoke && LINE_PAIRS[i|1];
+      if(openKites.has(kite)){
+        const mid = EDGE_NAMES.find(n=>EDGE_PTS[n].corner===kite);
+        const outward = Math.sign(frame[kite].z - frame[EDGE_PTS[mid].mid].z);
+        p = vadd(p, {x:0, y:0, z: outward*(drawName==='Ctr' ? 0.05 : 0.15)});
+      }
       linePositions[i*3]=p.x; linePositions[i*3+1]=liftedY(drawName,p); linePositions[i*3+2]=p.z;
     });
     lineGeo.attributes.position.needsUpdate = true;
@@ -854,14 +931,14 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     if(stepIndex>=total){
       el.stepCount.textContent='Complete';
       el.badge.textContent='Done'; el.badge.className='badge done';
-      el.instruction.textContent='The flap is now a kite: its old outer edge runs down the center, and its tip hangs below the rest of the paper.';
+      el.instruction.textContent='All 4 flaps are squashed. There’s a kite on each side, with the other two folded up between them.';
       el.foldBtn.textContent='Replay'; setButtonDisabled(el.foldBtn, false);
-      el.stageCaption.textContent='first flap squashed';
+      el.stageCaption.textContent='all 4 flaps squashed';
     } else {
       const step = STEPS[stepIndex];
       el.stepCount.textContent = `Step ${stepIndex+1} of ${total}`;
       el.instruction.textContent = step.instruction;
-      el.foldBtn.textContent = step.type==='unfold' ? 'Unfold →' : step.type==='collapse' ? 'Collapse →' : step.type==='press' ? 'Press →' : step.type==='flip' ? 'Flip →' : step.type==='turn' ? 'Turn over →' : step.type==='squash' ? 'Squash →' : 'Fold →';
+      el.foldBtn.textContent = step.type==='unfold' ? 'Unfold →' : step.type==='collapse' ? 'Collapse →' : step.type==='press' ? 'Press →' : step.type==='flip' ? 'Flip →' : step.type==='turn' ? 'Turn over →' : step.type==='squash' ? 'Squash →' : step.type==='page' ? 'Turn page →' : 'Fold →';
       setButtonDisabled(el.foldBtn, false);
       if(step.type==='collapse'){
         el.badge.textContent='3D collapse'; el.badge.className='badge collapse';
@@ -878,6 +955,9 @@ button.primary:hover:not(:disabled){ background:#255e66; }
       } else if(step.type==='turn'){
         el.badge.textContent='Turn over'; el.badge.className='badge done';
         el.stageCaption.textContent='the whole model turns, nothing folds';
+      } else if(step.type==='page'){
+        el.badge.textContent='Turn page'; el.badge.className='badge done';
+        el.stageCaption.textContent='half the kite turns over the center line, uncovering the next flap';
       } else if(step.type==='squash'){
         el.badge.textContent='Squash'; el.badge.className='badge collapse';
         el.stageCaption.textContent='the flap opens along its creases and flattens into a kite';
