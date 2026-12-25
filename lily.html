@@ -3,121 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Fold Along — Flower base (physics engine)</title>
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Unbounded:wght@500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
-
-:root{
-  --bg:#EAE7DD;
-  --surface:#FFFFFF;
-  --surface-2:#F2EFE6;
-  --ink:#20242A;
-  --ink-muted:#5B6169;
-  --border:#D7D2C4;
-  --mat:#DAD5C7;
-  --accent-valley:#C1442D;
-  --accent-valley-soft:#F4DED7;
-  --accent-mountain:#2B6E77;
-  --accent-mountain-soft:#DCE9E8;
-  --paper-front:#C1442D;
-  --paper-back:#F2EEE3;
-  --shadow: rgba(32,28,22,.20);
-  --focus:#2B6E77;
-  --badge-valley-fg:#A23821;
-  --badge-collapse-fg:#2B6E77;
-}
-@media (prefers-color-scheme: dark){
-  :root:not([data-theme="light"]){
-    --bg:#1A1D22; --surface:#23262D; --surface-2:#2A2D35;
-    --ink:#ECE9E2; --ink-muted:#9CA3AC; --border:#3A3E47; --mat:#2A2D34;
-    --accent-valley-soft:#3B2622; --accent-mountain-soft:#1D3033;
-    --shadow: rgba(0,0,0,.55);
-    --badge-valley-fg:#E8836B; --badge-collapse-fg:#4FB0BA;
-  }
-}
-:root[data-theme="dark"]{
-  --bg:#1A1D22; --surface:#23262D; --surface-2:#2A2D35;
-  --ink:#ECE9E2; --ink-muted:#9CA3AC; --border:#3A3E47; --mat:#2A2D34;
-  --accent-valley-soft:#3B2622; --accent-mountain-soft:#1D3033;
-  --shadow: rgba(0,0,0,.55);
-  --badge-valley-fg:#E8836B; --badge-collapse-fg:#4FB0BA;
-}
-
-*{box-sizing:border-box;}
-body{ margin:0; background:var(--bg); color:var(--ink); font-family:'IBM Plex Sans', system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
-
-.site-bar{ border-bottom:1px solid var(--border); }
-.site-bar-inner{ max-width:1080px; margin:0 auto; padding:1.1rem 1.5rem; display:flex; align-items:baseline; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
-.site-title{ font-family:'Unbounded', sans-serif; font-weight:700; font-size:1rem; color:var(--ink); text-decoration:none; }
-.site-nav{ display:flex; gap:.8rem; }
-.site-nav a{ font-family:'IBM Plex Mono', monospace; font-size:.78rem; letter-spacing:.04em; color:var(--ink-muted); text-decoration:none; display:inline-block; padding:.85rem .3rem; margin:-.85rem -.3rem; border-radius:6px; }
-.site-nav a:hover{ color:var(--ink); }
-.site-nav a.current{ color:var(--accent-mountain); }
-
-.wrap{ max-width:1080px; margin:0 auto; padding:2.5rem 1.5rem 4rem; }
-header{ margin-bottom:.6rem; }
-h1{ font-family:'Unbounded', sans-serif; font-weight:700; font-size:clamp(1.7rem, 3.4vw, 2.35rem); line-height:1.12; margin:0; text-wrap:balance; }
-.progress-note{ margin:.5rem 0 1.9rem; color:var(--ink-muted); font-size:.92rem; line-height:1.55; max-width:60ch; }
-.progress-note strong{ color:var(--ink); font-weight:600; }
-
-.board{ display:grid; grid-template-columns: minmax(320px, 480px) 1fr; gap:1.75rem; align-items:start; }
-@media (max-width: 780px), (max-height: 500px) and (orientation: landscape){
-  .board{ grid-template-columns: 1fr; }
-}
-@media (max-height: 500px) and (orientation: landscape){
-  .wrap{ padding:1.2rem 1.2rem 2rem; }
-  header{ margin-bottom:1rem; }
-}
-
-.stage-card{ background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:1.25rem; box-shadow: 0 1px 2px var(--shadow); }
-.stage-outer{ position:relative; aspect-ratio:1/1; border-radius:8px; background:var(--mat); overflow:hidden; cursor:grab; touch-action:none; }
-.stage-outer.grabbing{ cursor:grabbing; }
-.stage-outer:focus-visible{ outline:2px solid var(--focus); outline-offset:2px; }
-.stage-outer canvas{ display:block; width:100%; height:100%; }
-@media (max-height: 500px) and (orientation: landscape){
-  .stage-outer{ aspect-ratio:auto; height:34vh; }
-}
-.drag-hint{ position:absolute; left:50%; bottom:.7rem; transform:translateX(-50%); display:flex; align-items:center; gap:.35rem; background:rgba(20,18,14,.62); color:#fff; font-family:'IBM Plex Mono', monospace; font-size:.68rem; letter-spacing:.03em; padding:.4rem .75rem; border-radius:99px; pointer-events:none; opacity:1; transition:opacity .5s ease; white-space:nowrap; }
-.drag-hint.is-hidden{ opacity:0; }
-.stage-caption{ margin-top:.85rem; font-family:'IBM Plex Mono', monospace; font-size:.74rem; color:var(--ink-muted); text-align:center; }
-
-.panel{ background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:1.5rem 1.6rem 1.7rem; box-shadow: 0 1px 2px var(--shadow); }
-.panel-top{ display:flex; align-items:center; justify-content:space-between; gap:1rem; margin-bottom:1.1rem; }
-.step-count{ font-family:'IBM Plex Mono', monospace; font-size:.78rem; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-muted); }
-.badge{ font-family:'IBM Plex Mono', monospace; font-size:.72rem; letter-spacing:.06em; text-transform:uppercase; padding:.3rem .6rem; border-radius:99px; white-space:nowrap; }
-.badge.valley{ background:var(--accent-valley-soft); color:var(--badge-valley-fg); }
-.badge.collapse{ background:var(--accent-mountain-soft); color:var(--badge-collapse-fg); }
-.badge.done{ background:var(--surface-2); color:var(--ink-muted); }
-
-.instruction{ font-family:'Unbounded', sans-serif; font-weight:600; font-size:1.22rem; line-height:1.35; margin:0 0 1.3rem; text-wrap:balance; min-height:3.6rem; }
-
-.controls{ display:flex; gap:.6rem; margin-bottom:1.1rem; flex-wrap:wrap; }
-button{ font-family:'IBM Plex Sans', sans-serif; font-size:.88rem; font-weight:500; padding:.85rem 1.05rem; min-height:44px; border-radius:9px; border:1px solid var(--border); background:var(--surface-2); color:var(--ink); cursor:pointer; touch-action:manipulation; transition: background .15s ease, transform .1s ease, opacity .15s ease; }
-button:hover:not(:disabled):not([aria-disabled="true"]){ background:var(--border); }
-button:active:not(:disabled):not([aria-disabled="true"]){ transform: scale(.97); }
-button:disabled, button[aria-disabled="true"]{ opacity:.4; cursor:default; pointer-events:none; }
-button:focus-visible{ outline:2px solid var(--focus); outline-offset:2px; }
-button.primary{ background:var(--accent-mountain); border-color:var(--accent-mountain); color:#fff; }
-button.primary:hover:not(:disabled){ background:#255e66; }
-
-.steps-nav{ display:flex; gap:.5rem; flex-wrap:wrap; }
-.step-chip{ font-family:'IBM Plex Sans', sans-serif; font-size:.76rem; font-weight:500; padding:.5rem .75rem; min-height:36px; border-radius:99px; border:1px solid var(--border); background:var(--surface-2); color:var(--ink-muted); cursor:pointer; white-space:nowrap; }
-.step-chip:hover:not(:disabled):not([aria-disabled="true"]){ background:var(--border); color:var(--ink); }
-.step-chip.done{ background:var(--accent-mountain-soft); color:var(--ink); border-color:transparent; }
-.step-chip.current{ background:var(--accent-mountain); color:#fff; border-color:var(--accent-mountain); }
-.step-chip.current:hover:not(:disabled):not([aria-disabled="true"]){ background:var(--accent-mountain); color:#fff; }
-
-.swatch-label{ font-family:'IBM Plex Mono', monospace; font-size:.72rem; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-muted); margin:1.3rem 0 .7rem; }
-.swatches{ display:flex; gap:1rem; flex-wrap:wrap; }
-.swatch{ width:28px; height:28px; min-height:28px; padding:0; border-radius:50%; border:2px solid transparent; box-shadow:inset 0 0 0 1px rgba(0,0,0,.12); cursor:pointer; position:relative; }
-.swatch::after{ content:''; position:absolute; inset:-8px; }
-.swatch:hover{ transform:scale(1.08); }
-.swatch.active{ border-color:var(--ink); }
-.swatch:focus-visible{ outline:2px solid var(--focus); outline-offset:2px; }
-
-.debug-note{ margin-top:1.3rem; padding-top:1.1rem; border-top:1px dashed var(--border); font-family:'IBM Plex Mono', monospace; font-size:.72rem; color:var(--ink-muted); line-height:1.6; }
-.debug-note b{ color:var(--ink); }
-</style>
+<title>Fold Along — Lily</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 
@@ -125,9 +12,8 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   <div class="site-bar-inner">
     <span class="site-title">Fold Along</span>
     <nav class="site-nav">
-      <a href="index.html">Waterbomb base</a>
-      <a href="flower.html">Flower base</a>
-      <a href="flower-physics.html" class="current" aria-current="page">Flower base (physics)</a>
+      <a href="index.html">Crane</a>
+      <a href="lily.html" class="current" aria-current="page">Lily</a>
     </nav>
   </div>
 </div>
@@ -136,14 +22,14 @@ button.primary:hover:not(:disabled){ background:#255e66; }
 
 <div class="wrap">
   <header>
-    <h1>Flower base (physics engine)</h1>
+    <h1>Lily</h1>
   </header>
-  <p class="progress-note">Same preliminary base as the other <strong>Flower base</strong> page, but built on a different foundation: instead of a hand-derived rotation formula for every fold, most points here are found by a small physics-style solver — every original paper edge is a fixed-length constraint, a handful of points are driven each step, and everything else is discovered by the solver from rigidity alone. This is the base for adding new folds (like petal folds) without re-deriving closed-form geometry each time.</p>
+  <p class="progress-note">A traditional lily from one square of paper. Step through the folds, or play them all.</p>
 
   <main>
     <div class="board">
       <div class="stage-card">
-        <div class="stage-outer" id="stage" tabindex="0" role="application" aria-label="3D model of the flower base fold, draggable to rotate — use arrow keys when focused to rotate.">
+        <div class="stage-outer" id="stage" tabindex="0" role="application" aria-label="3D model of the lily being folded, draggable to rotate — use arrow keys when focused to rotate.">
           <div class="drag-hint" id="dragHint" aria-hidden="true">↻ Drag to rotate</div>
         </div>
         <p class="stage-caption" id="stageCaption">square sheet, flat</p>

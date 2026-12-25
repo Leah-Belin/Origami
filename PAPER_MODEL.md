@@ -1,5 +1,8 @@
 # Paper fold model
 
+> Notes from building the lily. `flower.html` was an early version of that page
+> and has been removed; it is still in the git history. The lily is now `lily.html`.
+
 Working notes toward a formal model of the paper: point labels, which
 face is which, and what a fold actually does to position + visible
 face + layer order. Goal: stop re-deriving "which face shows here" by
