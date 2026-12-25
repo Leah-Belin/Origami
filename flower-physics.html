@@ -233,7 +233,43 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     EDGE_PTS[corner+mid] = { corner, mid, t: 1/(1+Math.SQRT2) };
   });
   const EDGE_NAMES = Object.keys(EDGE_PTS);
-  const ALL = ['Ctr', ...OUTER, ...EDGE_NAMES];
+  // Further points where the kite creases meet, each a fixed fraction of the
+  // way from one known point to another. Folding a kite's lower edges to its
+  // center line creases along the bisector at its tip, which crosses the
+  // earlier crease at the point equally far from all 3 sides of that half of
+  // the flap. For the half named n:
+  //   i+n  that shared point, on the crease Ctr–n
+  //   h+n  where the new crease runs off the raw edge on the lower ply
+  //   g+n  where the raw edge bends when the tip is folded back down
+  //   f+c  the halfway point of the line Ctr–corner, where the tip hinges
+  const SUB = {};
+  EDGE_NAMES.forEach(n=>{
+    SUB['i'+n] = { a:'Ctr', b:n, t:Math.SQRT1_2 };
+    SUB['g'+n] = { a:EDGE_PTS[n].mid, b:n, t:Math.SQRT1_2 };
+    SUB['h'+n] = { a:EDGE_PTS[n].mid, b:n, t:Math.SQRT2-1 };
+  });
+  CORNERS.forEach(c=>{ SUB['f'+c] = { a:'Ctr', b:c, t:0.5 }; });
+  const SUB_NAMES = Object.keys(SUB);
+  const ALL = ['Ctr', ...OUTER, ...EDGE_NAMES, ...SUB_NAMES];
+  // While the panels around them are still flat, these just ride along.
+  function placeSubPoints(points){
+    SUB_NAMES.forEach(k=>{
+      const { a, b, t } = SUB[k];
+      points[k] = vadd(points[a], vscale(vsub(points[b], points[a]), t));
+    });
+  }
+  // The paper: 7 triangles per half-flap, all meeting at its i point. `ply`
+  // says which side of the crease Ctr–n a triangle is on.
+  const PANELS = [];
+  OUTER.forEach((a,k)=>{
+    const b = OUTER[(k+1)%OUTER.length], n = EDGE_PTS[a+b] ? a+b : b+a;
+    const { corner:c, mid:m } = EDGE_PTS[n], i='i'+n, g='g'+n, h='h'+n, f='f'+c;
+    [['tip','Ctr',i,f],['tip',f,i,c],['tip',i,n,c],
+     ['rest','Ctr',m,i],['rest',i,m,h],['rest',i,h,g],['rest',i,g,n]].forEach(([ply,...pts])=>{
+      if(a===m) pts.reverse();
+      PANELS.push({ pts, ply, half:n });
+    });
+  });
   // Until a crease bends the raw edge there, its crossing point just rides
   // along on the straight edge.
   function placeEdgePoints(points){
@@ -248,6 +284,7 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     N:{x:0,y:0,z:-50}, E:{x:50,y:0,z:0}, S:{x:0,y:0,z:50}, W:{x:-50,y:0,z:0},
   };
   placeEdgePoints(FLAT);
+  placeSubPoints(FLAT);
   const FLIPPED_FLAT = {};
   ALL.forEach(n=>{ const p=FLAT[n]; FLIPPED_FLAT[n] = {x:-p.x, y:p.y, z:p.z}; });
 
@@ -272,12 +309,12 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     const a = OUTER[i], b = OUTER[(i+1)%OUTER.length];
     constraints.push([a, b, dist(FLAT[a], FLAT[b])]);
   }
-  // What must never stretch once an edge can bend at its crossing point:
-  // every spoke, and each raw edge's two straight pieces separately.
+  // What must never stretch: every side of every triangle of the paper.
   const RIGID_EDGES = [];
-  [...OUTER, ...EDGE_NAMES].forEach(n => RIGID_EDGES.push(['Ctr', n]));
-  EDGE_NAMES.forEach(n => RIGID_EDGES.push([n, EDGE_PTS[n].corner], [n, EDGE_PTS[n].mid]));
-  RIGID_EDGES.forEach(e => e.push(dist(FLAT[e[0]], FLAT[e[1]])));
+  PANELS.forEach(({pts})=>pts.forEach((a,k)=>{
+    const b = pts[(k+1)%3];
+    if(!RIGID_EDGES.some(e=>e.includes(a) && e.includes(b))) RIGID_EDGES.push([a, b, dist(FLAT[a], FLAT[b])]);
+  }));
   const restLen = {};
   constraints.forEach(([a,b,r])=>{ restLen[a+'|'+b]=r; restLen[b+'|'+a]=r; });
   function neighborsOf(name){
@@ -424,7 +461,166 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     step.progress = p;
   }
 
+  // ---- Kite folds -----------------------------------------------------------
+  // From the first kite fold on, the model at rest is a flat stack, so its
+  // pose follows from 2 facts: which half-flaps lie on each side, back to
+  // front, and what has been done to each flap (`petal`: 'up' or 'down').
+  const EDGE_RUN = 50*(Math.SQRT2-1), INSET = 50-25*Math.SQRT2, HINGE = 25*Math.SQRT2;
+  function kiteRest(stack, ctr){
+    // All the layers fan out from the closed point, so a layer's height grows in
+    // proportion to the distance from it. That keeps them in the same order
+    // everywhere. `z` is the height at the raw edge; `extra` is added on top.
+    const at = (x,down,z,extra=0)=>({ x:ctr.x+x, y:ctr.y+down, z:ctr.z+z*down/50+extra });
+    const weight = n => stack.petal[EDGE_PTS[n].corner] ? 0.36 : 0.16;
+    const sides = [[stack.left,-1],[stack.right,1]].map(([halves,sx])=>({ halves, sx, sum:halves.reduce((t,n)=>t+weight(n),0) }));
+    const thick = Math.max(sides[0].sum, sides[1].sum);
+    const [l0, r0] = [EDGE_PTS[stack.left[0]], EDGE_PTS[stack.right[0]]];
+    const z = {}, pts = { Ctr:{...ctr} };
+    sides.forEach(({halves,sum})=>{
+      let joint = l0.corner===r0.corner ? l0.corner : l0.mid, h = -thick/2;
+      z[joint] = h;
+      halves.forEach(n=>{
+        h += weight(n)*thick/sum;
+        joint = joint===EDGE_PTS[n].corner ? EDGE_PTS[n].mid : EDGE_PTS[n].corner;
+        z[joint] = h;
+      });
+    });
+    CORNERS.forEach(c=>{
+      const up = stack.petal[c]==='up';
+      pts[c] = up ? at(0, 0, z[c], 0.5) : at(0, 50*Math.SQRT2, z[c]);
+      pts['f'+c] = at(0, HINGE, z[c]);
+    });
+    ['N','E','S','W'].forEach(m=>{ pts[m] = at(0, 50, z[m]); });
+    sides.forEach(({halves,sx})=>halves.forEach(n=>{
+      const { corner:c, mid:m } = EDGE_PTS[n], state = stack.petal[c], fold = (z[m]+z[c])/2, d = z[c]-z[m];
+      if(!state){
+        pts[n] = at(sx*EDGE_RUN, 50, fold);
+        ['i','g','h'].forEach(k=>{ const q=SUB[k+n]; pts[k+n] = vadd(pts[q.a], vscale(vsub(pts[q.b], pts[q.a]), q.t)); });
+        return;
+      }
+      const up = state==='up';
+      pts['i'+n] = at(sx*INSET, HINGE, fold);
+      pts['g'+n] = up ? at(0, HINGE, z[c], 0.4) : at(0, HINGE, z[m]+0.5*d);
+      pts['h'+n] = at(0, 50-EDGE_RUN*(Math.SQRT2-1), up ? z[m]+0.6*(d+0.4) : z[m]+0.25*d);
+      pts[n] = up ? at(0, 50-EDGE_RUN, z[c], 0.45) : at(0, 50*Math.SQRT2-(50-EDGE_RUN), z[m]+0.72*d);
+    }));
+    return pts;
+  }
+
+  // Turns v about a line, in whichever direction first lifts `v` toward the
+  // front (+z).
+  function liftAbout(v, pivot, axis, angle){
+    const up = rotateAroundAxisAt(v, pivot, axis, 0.01).z >= rotateAroundAxisAt(v, pivot, axis, -0.01).z;
+    return rotateAroundAxisAt(v, pivot, axis, up ? angle : -angle);
+  }
+
+  // The motion itself, starting exactly from the flat stack `from`. Returns
+  // only the points that move.
+  const KITE_MOVES = {
+    // Both lower edges of the kite come in to its center line, each turning
+    // about the line from the tip to its i point, through both plies.
+    crease(step, from, p){
+      const out = {}, c = step.flap, angle = p*177.5*Math.PI/180;
+      step.over = {};
+      EDGE_NAMES.filter(n=>EDGE_PTS[n].corner===c).forEach(n=>{
+        const axis = vsub(from['i'+n], from[c]);
+        const probe = rotateAroundAxisAt(from[n], from[c], axis, 0.01).z >= from[n].z ? 1 : -1;
+        const turn = q => rotateAroundAxisAt(q, from[c], axis, probe*angle);
+        out[n] = turn(from[n]);
+        out['g'+n] = turn(from['g'+n]);
+        // The lower ply's crease wraps around the upper one, so the part that
+        // turns has its own copy of this point.
+        step.over['h'+n] = turn(from['h'+n]);
+      });
+      return out;
+    },
+    // The tip lifts and turns over to the closed point. The lower ply folds
+    // in along the line from the raw edge's midpoint to i, and the raw edge's
+    // n point follows: it has to stay 45° from both its neighbors at i.
+    petal(step, from, p){
+      const out = {}, c = step.flap, angle = p*Math.PI;
+      const slope = (from[c].z-from.Ctr.z)/(from[c].y-from.Ctr.y);
+      const squeeze = 1 - 0.85*Math.sin(Math.PI*p);
+      const near = q => { const front = from.Ctr.z+slope*(q.y-from.Ctr.y); return { x:q.x, y:q.y, z:front+(q.z-front)*squeeze }; };
+      out['f'+c] = near(from['f'+c]);
+      out[c] = liftAbout(near(from[c]), out['f'+c], {x:1,y:0,z:0}, angle);
+      EDGE_NAMES.filter(n=>EDGE_PTS[n].corner===c).forEach(n=>{
+        const m = EDGE_PTS[n].mid, i = near(from['i'+n]);
+        out[m] = near(from[m]);
+        out['i'+n] = i;
+        const h = out['h'+n] = liftAbout(near(from['h'+n]), out[m], vsub(i, out[m]), angle);
+        const toTip = vnorm(vsub(out[c], i)), toH = vnorm(vsub(h, i));
+        const cosHalf = Math.sqrt((1+Math.min(1, vdot(toTip, toH)))/2);
+        const along = Math.min(1, Math.SQRT1_2/cosHalf);
+        const outward = vscale(vnorm(vcross(toTip, toH)), Math.sign(i.x-from.Ctr.x)*-1);
+        const dir = vadd(vscale(vnorm(vadd(toTip, toH)), along), vscale(outward, Math.sqrt(1-along*along)));
+        out[n] = vadd(i, vscale(dir, dist(FLAT['i'+n], FLAT[n])));
+        out['g'+n] = vscale(vadd(h, out[n]), 0.5);
+      });
+      return out;
+    },
+    // The tip folds back down about the line through both i points.
+    down(step, from, p){
+      const out = {}, c = step.flap, halves = EDGE_NAMES.filter(n=>EDGE_PTS[n].corner===c);
+      const f = from['f'+c], pivot = { x:f.x, y:f.y, z:(f.z+from['g'+halves[0]].z)/2 };
+      const way = rotateAroundAxisAt(from[c], pivot, {x:1,y:0,z:0}, 0.05).z > from[c].z ? 1 : -1;
+      const squeeze = 1 - 0.9*Math.sin(Math.PI*p);
+      const near = q => ({ x:q.x, y:q.y, z:pivot.z+(q.z-pivot.z)*squeeze });
+      halves.forEach(n=>{ out['i'+n] = near(from['i'+n]); });
+      [c, 'f'+c, ...halves, ...halves.map(n=>'g'+n)].forEach(k=>{
+        out[k] = rotateAroundAxisAt(near(from[k]), pivot, {x:1,y:0,z:0}, way*p*Math.PI);
+      });
+      return out;
+    },
+    // The top 2 half-flaps on the left turn over to the right together.
+    page(step, from, p){
+      const out = {}, halves = step.before.left.slice(-2);
+      const inner = EDGE_PTS[halves[0]], outer = EDGE_PTS[halves[1]];
+      const mid = vscale(vadd(from[inner.corner], from[outer.corner]), 0.5);
+      const axis = vsub({ x:from.Ctr.x, y:mid.y, z:mid.z }, from.Ctr);
+      const squeeze = 1 - 0.75*Math.sin(Math.PI*p);
+      const names = new Set([inner.corner, 'f'+inner.corner, outer.corner, 'f'+outer.corner, inner.mid]);
+      halves.forEach(n=>[n,'i'+n,'g'+n,'h'+n].forEach(k=>names.add(k)));
+      names.forEach(k=>{
+        const q = from[k], wing = Math.abs(q.x-from.Ctr.x) > 1;
+        const line = from.Ctr.z + axis.z*(q.y-from.Ctr.y)/axis.y;
+        const start = wing ? q : { x:q.x, y:q.y, z:line+(q.z-line)*squeeze };
+        out[k] = rotateAroundAxisAt(start, from.Ctr, axis, p*Math.PI);
+      });
+      return out;
+    },
+  };
+
+  function kiteFrame(step, p, points){
+    const from = kiteRest(step.before, step.ref.Ctr), to = kiteRest(step.after, step.ref.Ctr);
+    const move = KITE_MOVES[step.kite];
+    // At the very start of a squash the 2 plies lie on top of each other, which
+    // says nothing about which way they will part; begin just after that.
+    const begin = step.kite==='petal' ? 0.002 : 0;
+    const now = move(step, from, Math.max(p, begin)), over = step.over;
+    const end = move(step, from, 1);
+    step.over = over;
+    const first = begin ? move(step, from, begin) : from;
+    // Small corrections, all within the thickness of the stack: from wherever
+    // the model really was at the start, and onto the finished stack at the end.
+    const fade = step.settled ? 0 : Math.pow(1-p, 3);
+    const land = step.kite==='crease' ? 0 : Math.pow(p, { petal:12, down:6, page:1 }[step.kite]);
+    ALL.forEach(k=>{
+      let q = now[k] || from[k];
+      if(first[k] && now[k]) q = vadd(q, vscale(vsub(from[k], first[k]), Math.pow(1-p, 8)));
+      q = vadd(q, vscale(vsub(to[k], end[k] || from[k]), land));
+      points[k] = vadd(q, vscale(vsub(step.ref[k], from[k]), fade));
+    });
+    if(p===1) step.settled = true;
+  }
+
   function frameForStep(step, p, points){
+    if(step.kite){ kiteFrame(step, p, points); return; }
+    basicFrame(step, p, points);
+    if(step.type!=='turn') placeSubPoints(points);
+  }
+
+  function basicFrame(step, p, points){
     if(step.squash){ squashFrame(step, p, points); return; }
     if(step.page){ pageFrame(step, p, points); return; }
     if(step.bring){ edgeFoldFrame(step, p, points); return; }
@@ -553,7 +749,39 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     { type:'squash', squash:'C', needsRef:true, label:'Squash 3rd flap', instruction:'Lift the right flap, open it, and flatten it into a kite.' },
     { type:'page', page:'C', needsRef:true, label:'Turn page', instruction:'Turn the left half of this kite over to the right to uncover the last flap.' },
     { type:'squash', squash:'D', needsRef:true, label:'Squash 4th flap', instruction:'Squash the last flap the same way.' },
+    { type:'fold', kite:'crease', flap:'D', needsRef:true, label:'Crease 1st kite', instruction:'Fold both lower edges of the kite in to the center line. Fold through both layers.' },
+    { type:'unfold', label:'Unfold', instruction:'Unfold. You’ve made two new creases that meet at the tip.' },
+    { type:'petal', kite:'petal', flap:'D', needsRef:true, label:'Squash 1st kite', instruction:'Lift the tip and bring it all the way up to the closed point. The sides fold in along the creases, and the raw edges meet down the middle. Press flat.' },
+    { type:'fold', kite:'down', flap:'D', needsRef:true, label:'Fold tip down', instruction:'Fold the tip back down. The kite is now a long diamond.' },
+    { type:'turn', needsRef:true, label:'Turn over', instruction:'Turn the whole model over. There’s another kite on this side.' },
+    { type:'fold', kite:'crease', flap:'B', needsRef:true, label:'Crease 2nd kite', instruction:'Same again on the second kite: both lower edges in to the center line.' },
+    { type:'unfold', label:'Unfold', instruction:'Unfold.' },
+    { type:'petal', kite:'petal', flap:'B', needsRef:true, label:'Squash 2nd kite', instruction:'Lift the tip up to the closed point, let the sides fold in, and press flat.' },
+    { type:'fold', kite:'down', flap:'B', needsRef:true, label:'Fold tip down', instruction:'Fold the tip back down.' },
+    { type:'page', kite:'page', needsRef:true, label:'Turn page', instruction:'Turn the top two layers on the left over to the right, like the page of a book. That uncovers a kite that hasn’t been folded yet.' },
+    { type:'fold', kite:'crease', flap:'C', needsRef:true, label:'Crease 3rd kite', instruction:'Same again on the third kite: both lower edges in to the center line.' },
+    { type:'unfold', label:'Unfold', instruction:'Unfold.' },
+    { type:'petal', kite:'petal', flap:'C', needsRef:true, label:'Squash 3rd kite', instruction:'Lift the tip up to the closed point, let the sides fold in, and press flat.' },
+    { type:'fold', kite:'down', flap:'C', needsRef:true, label:'Fold tip down', instruction:'Fold the tip back down.' },
+    { type:'turn', needsRef:true, label:'Turn over', instruction:'Turn the whole model over.' },
+    { type:'page', kite:'page', needsRef:true, label:'Turn page', instruction:'Turn the top two layers on the left over to the right to uncover the last kite.' },
+    { type:'fold', kite:'crease', flap:'A', needsRef:true, label:'Crease 4th kite', instruction:'Same again on the last kite: both lower edges in to the center line.' },
+    { type:'unfold', label:'Unfold', instruction:'Unfold.' },
+    { type:'petal', kite:'petal', flap:'A', needsRef:true, label:'Squash 4th kite', instruction:'Lift the tip up to the closed point, let the sides fold in, and press flat.' },
+    { type:'fold', kite:'down', flap:'A', needsRef:true, label:'Fold tip down', instruction:'Fold the tip back down.' },
   ];
+
+  // Work out the stack before and after every step from the first kite fold on.
+  const KITE_START = STEPS.findIndex(s=>s.kite);
+  STEPS.slice(KITE_START).reduce((before, step)=>{
+    const after = { left:[...before.left], right:[...before.right], petal:{...before.petal} };
+    if(step.type==='turn'){ after.left = [...before.right].reverse(); after.right = [...before.left].reverse(); }
+    if(step.kite==='page') after.right.push(...after.left.splice(-2).reverse());
+    if(step.kite==='petal') after.petal[step.flap] = 'up';
+    if(step.kite==='down') after.petal[step.flap] = 'down';
+    step.before = before; step.after = after;
+    return after;
+  }, { left:['BN','AN','AW','DW'], right:['BE','CE','CS','DS'], petal:{} }); // as the 4 squash folds leave it
 
   // ==========================================================================
   // Three.js scene — identical to the formula-based page.
@@ -574,16 +802,19 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   const dir1 = new THREE.DirectionalLight(0xffffff, 0.7); dir1.position.set(100,150,100); scene.add(dir1);
   const dir2 = new THREE.DirectionalLight(0xffffff, 0.35); dir2.position.set(-100,-50,-100); scene.add(dir2);
 
-  const PANELS = [];
-  for(let i=0;i<OUTER.length;i++){
-    const a = OUTER[i], b = OUTER[(i+1)%OUTER.length], m = EDGE_PTS[a+b] ? a+b : b+a;
-    PANELS.push(['Ctr', m, a], ['Ctr', b, m]);
-  }
   const RED = [0.757,0.267,0.176], WHITE = [0.949,0.933,0.890];
-  const LINE_PAIRS = [];
-  const SPOKES = [...OUTER, ...EDGE_NAMES];
-  SPOKES.forEach(n=>LINE_PAIRS.push('Ctr',n));
-  EDGE_NAMES.forEach(n=>LINE_PAIRS.push(EDGE_PTS[n].mid, n, n, EDGE_PTS[n].corner));
+  // Every line that can be drawn. `key` names the crease it belongs to, and it
+  // only shows once that crease has been folded; raw edges have no key.
+  const LINES = [];
+  OUTER.filter(n=>!CORNERS.includes(n)).forEach(m=>LINES.push({ a:'Ctr', b:m, key:m }));
+  CORNERS.forEach(c=>LINES.push({ a:'Ctr', b:'f'+c, key:c, ridge:c }, { a:'f'+c, b:c, key:c, ridge:c }));
+  EDGE_NAMES.forEach(n=>{
+    const { corner:c, mid:m } = EDGE_PTS[n], i='i'+n, g='g'+n, h='h'+n;
+    LINES.push({ a:'Ctr', b:i, key:n }, { a:i, b:n, key:n });
+    LINES.push({ a:c, b:i, key:'edge'+c }, { a:i, b:h, key:'edge'+c });
+    LINES.push({ a:m, b:i, key:'petal'+c }, { a:'f'+c, b:i, key:'petal'+c }, { a:g, b:i, key:'down'+c });
+    LINES.push({ a:m, b:h }, { a:h, b:g }, { a:g, b:n }, { a:n, b:c });
+  });
 
   const geometry = new THREE.BufferGeometry();
   const positions = new Float32Array(PANELS.length * 3 * 3);
@@ -602,7 +833,7 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   const paperMesh = new THREE.Mesh(geometry, paperMat);
   group.add(paperMesh);
 
-  const linePositions = new Float32Array(LINE_PAIRS.length * 3);
+  const linePositions = new Float32Array(LINES.length * 6);
   const lineGeo = new THREE.BufferGeometry();
   lineGeo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
   const lineMat = new THREE.LineBasicMaterial({ color: 0x20242A, transparent:true, opacity:0.4 });
@@ -633,7 +864,8 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     const made = STEPS.slice(0, uptoIndex);
     if(activeStep) made.push(activeStep);
     made.forEach(s=>{
-      if(s.bring) creasesOf(s).forEach(n=>set.add(n));
+      if(s.kite){ if(s.flap) set.add({crease:'edge', petal:'petal', down:'down'}[s.kite]+s.flap); }
+      else if(s.bring) creasesOf(s).forEach(n=>set.add(n));
       else if(s.crease) s.crease.forEach(n=>set.add(n));
     });
     return set;
@@ -647,6 +879,7 @@ button.primary:hover:not(:disabled){ background:#255e66; }
   const PLY = 0.1;
   function plyOffsets(frame, activeStep){
     const out = {}, press = STEPS.findIndex(s=>s.type==='press');
+    if(stepIndex > KITE_START || (stepIndex===KITE_START && activeStep)) return out;
     if(stepIndex < press || (stepIndex===press && !activeStep)) return out;
     const amount = PLY * (activeStep && activeStep.type==='press' ? activeStep.progress : 1);
     const current = activeStep || STEPS[stepIndex-1];
@@ -688,17 +921,27 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     // A crossing point rides on its raw edge, so it lifts in proportion to
     // that edge's two ends — otherwise the edge would dip through the paper.
     function liftShare(name){
-      const e = EDGE_PTS[name];
+      const e = EDGE_PTS[name], q = SUB[name];
       if(e) return liftShare(e.mid)*(1-e.t) + liftShare(e.corner)*e.t;
+      if(q) return liftShare(q.a)*(1-q.t) + liftShare(q.b)*q.t;
       return liftPts && liftPts.has(name) ? 1 : 0;
     }
     function liftedY(name, p){ return p.y + liftAmt*liftShare(name); }
     const ply = plyOffsets(frame, activeStep);
+    // Points along a creased edge share its spacing in proportion.
+    function spacing(name, side){
+      if(ply[name]) return ply[name][side];
+      const q = SUB[name];
+      return q && ply[q.b] ? vscale(ply[q.b][side], q.t) : null;
+    }
+    const over = (activeStep || STEPS[stepIndex-1] || {}).over;
     let vi = 0;
-    PANELS.forEach(tri=>{
-      tri.forEach(name=>{
-        let p = frame[name] || FLAT[name];
-        if(ply[name]) p = vadd(p, tri.includes(EDGE_PTS[name].corner) ? ply[name].tip : ply[name].rest);
+    PANELS.forEach(({pts, ply:side, half})=>{
+      const turning = over && pts.includes('g'+half);
+      pts.forEach(name=>{
+        let p = turning && over[name] || frame[name];
+        const gap = spacing(name, side);
+        if(gap) p = vadd(p, gap);
         positions[vi*3]=p.x; positions[vi*3+1]=liftedY(name,p); positions[vi*3+2]=p.z;
         vi++;
       });
@@ -710,21 +953,24 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     [...STEPS.slice(0, stepIndex), ...(activeStep ? [activeStep] : [])].forEach(s=>{
       if(s.squash && (s!==activeStep || s.progress > 0.95)) openKites.add(s.squash);
       if(s.page) openKites.delete(s.page);
+      if(s.kite) openKites.clear();
     });
-    LINE_PAIRS.forEach((name,i)=>{
-      const isSpoke = i < SPOKES.length*2; // first SPOKES.length segments (2 vertices each) are the Ctr-spokes; the rest are ring/boundary edges
-      const drawName = (isSpoke && !creased.has(name)) ? 'Ctr' : name;
-      let p = frame[drawName] || FLAT[drawName];
-      if(ply[drawName]) p = vadd(p, ply[drawName].rest);
-      // An open kite's center crease lies in the shallow valley between its 2
-      // halves; raise it a hair to the outside so they don't hide it.
-      const kite = isSpoke && LINE_PAIRS[i|1];
-      if(openKites.has(kite)){
-        const mid = EDGE_NAMES.find(n=>EDGE_PTS[n].corner===kite);
-        const outward = Math.sign(frame[kite].z - frame[EDGE_PTS[mid].mid].z);
-        p = vadd(p, {x:0, y:0, z: outward*(drawName==='Ctr' ? 0.05 : 0.15)});
-      }
-      linePositions[i*3]=p.x; linePositions[i*3+1]=liftedY(drawName,p); linePositions[i*3+2]=p.z;
+    LINES.forEach((line,i)=>{
+      const shown = !line.key || creased.has(line.key);
+      [line.a, shown ? line.b : line.a].forEach((name,k)=>{
+        let p = frame[name];
+        const gap = spacing(name, 'rest');
+        if(gap) p = vadd(p, gap);
+        // An open kite's center crease lies in the shallow valley between its
+        // 2 halves; raise it a hair to the outside so they don't hide it.
+        if(openKites.has(line.ridge)){
+          const mid = EDGE_NAMES.find(n=>EDGE_PTS[n].corner===line.ridge);
+          const outward = Math.sign(frame[line.ridge].z - frame[EDGE_PTS[mid].mid].z);
+          p = vadd(p, {x:0, y:0, z: outward*(name==='Ctr' ? 0.05 : name===line.ridge ? 0.15 : 0.1)});
+        }
+        const at = (i*2+k)*3;
+        linePositions[at]=p.x; linePositions[at+1]=liftedY(name,p); linePositions[at+2]=p.z;
+      });
     });
     lineGeo.attributes.position.needsUpdate = true;
   }
@@ -879,8 +1125,14 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     for(let i=0;i<n;i++){
       const step = STEPS[i];
       // A crease folded and already unfolded again leaves the shape as it was.
-      if(step.type==='unfold' || (i+1<n && STEPS[i+1].type==='unfold')) continue;
+      if(step.type==='unfold' || (!step.kite && i+1<n && STEPS[i+1].type==='unfold')) continue;
       if(step.needsRef) captureStepRef(step, particles);
+      if(step.kite){
+        // These are worked out directly, so the end pose needs no lead-up.
+        frameForStep(step, 1, particles);
+        if(i+1<n && STEPS[i+1].type==='unfold') frameForStep(step, 0, particles);
+        continue;
+      }
       for(let f=1; f<=24; f++) frameForStep(step, f/24, particles);
     }
   }
@@ -895,10 +1147,11 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     ALL.forEach(n => ref[n] = {...fromParticles[n]});
     step.ref = ref;
     delete step._axis;
+    step.settled = false;
   }
 
   function animateStep(step, reverse, onDone){
-    const isSlow = step.type==='collapse' || step.type==='press' || step.type==='squash';
+    const isSlow = step.type==='collapse' || step.type==='press' || step.type==='squash' || step.type==='petal';
     const duration = reducedMotion ? 1 : (isSlow ? 1800 : 900);
     const start = performance.now();
     function frame(now){
@@ -931,14 +1184,14 @@ button.primary:hover:not(:disabled){ background:#255e66; }
     if(stepIndex>=total){
       el.stepCount.textContent='Complete';
       el.badge.textContent='Done'; el.badge.className='badge done';
-      el.instruction.textContent='All 4 flaps are squashed. There’s a kite on each side, with the other two folded up between them.';
+      el.instruction.textContent='All 4 kites are folded into long diamonds, with every point hanging down.';
       el.foldBtn.textContent='Replay'; setButtonDisabled(el.foldBtn, false);
-      el.stageCaption.textContent='all 4 flaps squashed';
+      el.stageCaption.textContent='all 4 kites folded';
     } else {
       const step = STEPS[stepIndex];
       el.stepCount.textContent = `Step ${stepIndex+1} of ${total}`;
       el.instruction.textContent = step.instruction;
-      el.foldBtn.textContent = step.type==='unfold' ? 'Unfold →' : step.type==='collapse' ? 'Collapse →' : step.type==='press' ? 'Press →' : step.type==='flip' ? 'Flip →' : step.type==='turn' ? 'Turn over →' : step.type==='squash' ? 'Squash →' : step.type==='page' ? 'Turn page →' : 'Fold →';
+      el.foldBtn.textContent = step.type==='unfold' ? 'Unfold →' : step.type==='collapse' ? 'Collapse →' : step.type==='press' ? 'Press →' : step.type==='flip' ? 'Flip →' : step.type==='turn' ? 'Turn over →' : step.type==='squash' || step.type==='petal' ? 'Squash →' : step.type==='page' ? 'Turn page →' : 'Fold →';
       setButtonDisabled(el.foldBtn, false);
       if(step.type==='collapse'){
         el.badge.textContent='3D collapse'; el.badge.className='badge collapse';
@@ -957,10 +1210,16 @@ button.primary:hover:not(:disabled){ background:#255e66; }
         el.stageCaption.textContent='the whole model turns, nothing folds';
       } else if(step.type==='page'){
         el.badge.textContent='Turn page'; el.badge.className='badge done';
-        el.stageCaption.textContent='half the kite turns over the center line, uncovering the next flap';
+        el.stageCaption.textContent='layers turn over the center line, uncovering the next flap';
       } else if(step.type==='squash'){
         el.badge.textContent='Squash'; el.badge.className='badge collapse';
         el.stageCaption.textContent='the flap opens along its creases and flattens into a kite';
+      } else if(step.type==='petal'){
+        el.badge.textContent='Squash'; el.badge.className='badge collapse';
+        el.stageCaption.textContent='the tip goes up to the closed point and the sides fold in';
+      } else if(step.kite){
+        el.badge.textContent='Fold'; el.badge.className='badge valley';
+        el.stageCaption.textContent = step.kite==='crease' ? 'both lower edges to the center line' : 'the tip folds back down';
       } else if(step.bring){
         el.badge.textContent='Fold'; el.badge.className='badge valley';
         el.stageCaption.textContent='outer edge to center line — crease bisects the angle';
