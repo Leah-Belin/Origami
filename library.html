@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fold library</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .entries{ display:flex; flex-wrap:wrap; gap:.6rem; margin:0 0 1.2rem; }
+  .entries button[aria-pressed="true"]{ background:var(--accent-mountain); border-color:var(--accent-mountain); color:#fff; }
+  .about{ margin:0 0 1.75rem; line-height:1.55; max-width:70ch; }
+  .about h2{ margin:0 0 .4rem; font-size:1.15rem; }
+  .about p{ margin:0 0 .6rem; }
+  .where{ color:var(--ink-muted); }
+  .progress-note a{ color:var(--accent-mountain); }
+  .search{ display:block; max-width:480px; margin-bottom:1.2rem; }
+  .search input{ display:block; width:100%; min-height:44px; margin-top:.35rem; padding:.6rem .85rem; font:16px/1.45 'IBM Plex Sans', system-ui, sans-serif; color:var(--ink); background:var(--surface); border:1px solid var(--border); border-radius:9px; }
+  .search input:focus-visible{ outline:2px solid var(--focus); outline-offset:2px; }
+  .entries small{ display:block; font-weight:400; opacity:.75; }
+  .entries a, .entries button{ text-align:left; }
+  .entries a{ font-size:.88rem; font-weight:500; padding:.85rem 1.05rem; border-radius:9px; border:1px solid var(--border); background:var(--surface-2); color:var(--ink); text-decoration:none; }
+  [hidden]{ display:none !important; }
+</style>
+</head>
+<body>
+
+<div class="site-bar">
+  <div class="site-bar-inner">
+    <span class="site-title">Fold Along</span>
+    <nav class="site-nav">
+      <a href="index.html">Crane</a>
+      <a href="lily.html">Lily</a>
+      <a href="upload.html">Your sheet</a>
+      <a href="library.html" class="current" aria-current="page">Library</a>
+      <a href="dictionary.html">Dictionary</a>
+    </nav>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<div class="wrap">
+  <header>
+    <h1>Library</h1>
+  </header>
+  <p class="progress-note">Every sheet that has been read, ready to fold again. Opening one doesn’t use Claude. To add one, go to <a href="upload.html">Your sheet</a>.</p>
+
+  <main>
+    <label class="search">Find a model<input id="search" type="search" autocomplete="off"></label>
+    <p class="where" id="state" role="status">Opening the library…</p>
+    <div class="entries" id="entries" role="group" aria-label="Models"></div>
+    <div id="result" hidden>
+    <section class="about" aria-live="polite">
+      <h2 id="name"></h2>
+      <p class="where" id="about"></p>
+      <button id="removeBtn" hidden>Remove from library</button>
+    </section>
+    <div class="board">
+      <div class="stage-card">
+        <div class="stage-outer" id="stage" tabindex="0" role="application" aria-label="3D view of the model being folded, draggable to rotate — use arrow keys when focused to rotate.">
+          <div class="drag-hint" id="dragHint" aria-hidden="true">↻ Drag to rotate</div>
+        </div>
+        <p class="stage-caption" id="stageCaption"></p>
+      </div>
+      <div class="panel">
+        <div class="panel-top">
+          <span class="step-count" id="stepCount"></span>
+          <span class="badge valley" id="badge"></span>
+        </div>
+        <p class="instruction" id="instruction" aria-live="polite" aria-atomic="true"></p>
+        <div class="controls">
+          <button id="foldBtn" class="primary">Fold →</button>
+          <button id="playBtn">▶ Play all</button>
+        </div>
+        <p class="swatch-label">Jump to a step</p>
+        <div class="steps-nav" id="stepsNav"></div>
+        <p class="swatch-label">Paper color</p>
+        <div class="swatches" id="swatches"></div>
+        <p class="debug-note" id="debugNote"></p>
+      </div>
+    </div>
+    </div>
+  </main>
+</div>
+
+<script src="folder.js"></script>
+<script src="viewer.js"></script>
+<script src="fold-dictionary.js"></script>
+<script src="fold-store.js"></script>
+<script src="library.js"></script>
+<!-- Keeps what was typed when a new version of the page is published. -->
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>

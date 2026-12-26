@@ -2,7 +2,7 @@
 // the folds as they come in.
 (function(){
   const $ = id => document.getElementById(id), SAVED = 'foldalong-sheet';
-  let sheet = null, model = null, viewer = null, stopper = null, sample = null;
+  let sheet = null, print = '', model = null, viewer = null, stopper = null, sample = null;
 
   const say = (text, bad=false) => { $('status').textContent = text; $('status').classList.toggle('bad', bad); };
   const off = (button, value) => button.setAttribute('aria-disabled', value);
@@ -11,6 +11,7 @@
     off($('readBtn'), busy || !sheet || !sample); off($('fixBtn'), busy || !sheet || !sample);
     $('stopBtn').hidden = !busy;
     $('file').disabled = busy;
+    $('readBtn').textContent = model ? 'Read it again' : 'Read this sheet';
   }
 
   // ---- Claude is only there when the page is opened inside Claude ----
@@ -27,7 +28,8 @@
   function askRight(){
     $('approve').hidden = !FoldStore.canSave || !model || !!model.problem || !!model.unfinished || !model.steps.length;
     $('fixBtn').textContent = model && model.unfinished ? 'Keep going' : 'Check and fix';
-    $('rightBtn').hidden = false; $('rightNote').hidden = true; $('found').replaceChildren();
+    $('modelName').value = (model && model.title) || '';
+    $('rightBtn').hidden = $('nameLabel').hidden = false; $('rightBtn').textContent = model && model.checked ? 'Save again' : 'This is right'; $('rightNote').hidden = true; $('found').replaceChildren();
   }
   const rightNote = (text, bad=false) => { $('rightNote').textContent = text; $('rightNote').hidden = false; $('rightNote').classList.toggle('bad', bad); };
   $('rightBtn').addEventListener('click', async () => {
@@ -36,11 +38,13 @@
     off($('rightBtn'), true); rightNote('Looking for folds that repeat…');
     try {
       const others = await FoldStore.models();
-      await FoldStore.saveModel(mine.title || 'Untitled', mine.steps);
+      const title = $('modelName').value.trim() || mine.title || 'Untitled';
+      await FoldStore.keep({ ...mine, title, lines:mine.list, print, checked:true });
       if(model!==mine) return;
+      mine.title = title; mine.checked = mine.saved = true; $('title').textContent = title; save();
       const found = FoldDictionary.suggest(mine.steps, others);
-      $('rightBtn').hidden = true;
-      rightNote(found.length ? 'Saved. These folds look worth a name:' : 'Saved. There’s nothing new for the dictionary in this one, but it will be compared with the models you save later.');
+      $('rightBtn').hidden = $('nameLabel').hidden = true;
+      rightNote(`“${title}” is in the library for good. ${found.length ? 'These folds look worth a name:' : 'There’s nothing new for the dictionary in this one.'}`);
       $('found').replaceChildren(...found.map(card));
     } catch(error){ console.error(error); if(model===mine) rightNote(FoldStore.why(error), true); }
     finally { off($('rightBtn'), false); }
@@ -81,11 +85,17 @@
       pen.fillStyle = '#fff'; pen.fillRect(0, 0, canvas.width, canvas.height);
       pen.drawImage(picture, 0, 0, canvas.width, canvas.height);
       sheet = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.92));
+      print = FoldStore.printOf(canvas);
       showSheet(canvas.toDataURL('image/jpeg', 0.7));
       if(!sample) say('Getting Claude ready…');
       model = null; $('result').hidden = true; $('title').textContent = 'Fold your own sheet';
       await ready;
-      if(sample) say('Ready. Reading can take several minutes, and uses your Claude account.');
+      say('Looking in your library…');
+      const mine = sheet, known = await FoldStore.library().then(all => all.find(m => FoldStore.sameSheet(m.print, print))).catch(() => null);
+      if(sheet!==mine) return;
+      if(known) try { await openSaved(known, mine); buttons(); return; } catch(error){ console.error(error); }
+      if(sample) say('This one is new. Reading it can take several minutes, and uses your Claude account.');
+      else say('Reading a sheet needs Claude, which isn’t available here. Open Fold Along from Claude to use it.', true);
     } catch(error){ say('That file couldn’t be opened as a picture. Try a PNG or JPG.', true); }
     buttons();
   }
@@ -102,11 +112,11 @@
     const end = { done:title ? `That’s the end of ${title}.` : 'That’s the last step.', caption:'end of the folds so far' };
     if(!viewer) viewer = showModel(steps, end); else viewer.load(steps, end);
   }
-  function finish(result){
+  function finish(result, how=''){
     model = result;
     $('title').textContent = result.title || 'Your sheet';
     show(result.steps, result.title);
-    const missing = result.steps.filter(s => s.move==='skip').length, parts = [`Found ${result.steps.length} steps.`];
+    const missing = result.steps.filter(s => s.move==='skip').length, parts = how ? [how] : [`Found ${result.steps.length} steps.`];
     const used = new Map();
     result.list.slice(0, result.lines).forEach(line => { const entry = line && line.name && FoldDictionary.find(line.name); if(entry) used.set(entry.name, (used.get(entry.name)||0)+(entry.place==='flap' && Array.isArray(line.places) ? line.places.length : 1)); });
     if(used.size) parts.push(`From the dictionary: ${[...used].map(([name,n]) => n > 1 ? `${name} (${n} times)` : name).join(', ')}.`);
@@ -115,9 +125,29 @@
     if(result.note) parts.push(result.note);
     say(parts.join(' '), !!result.problem);
     askRight();
-    save();
+    save(); keep(result);
   }
-  const save = () => { try { localStorage.setItem(SAVED, JSON.stringify({ title:model.title, note:model.note, list:model.list, unfinished:!!model.unfinished, picture:$('preview').src })); } catch(error){} };
+  // Every complete reading goes in the library by itself, so it is never paid
+  // for twice. It is marked as not checked until somebody says it's right.
+  async function keep(result){
+    if(result.problem || result.unfinished || result.saved) return;
+    await FoldStore.ready;
+    if(!FoldStore.canSave) return;
+    try {
+      const { kept } = await FoldStore.keep({ ...result, lines:result.list, print, checked:false });
+      if(model!==result) return;
+      if(kept){ result.saved = true; save(); }
+      if(!stopper) $('status').append(kept ? ' It’s kept in your library.' : ' Your library still has the version you checked. Press “This is right” to replace it with this one.');
+    } catch(error){ console.error(error); if(model===result && !stopper) $('status').append(` It couldn’t be added to the library: ${FoldStore.why(error)}`); }
+  }
+  // Opens a sheet that was read before. Costs nothing.
+  async function openSaved(entry, mine){
+    const { steps, lines, note } = await FoldStore.open(entry);
+    if(sheet!==mine) return;
+    finish({ title:entry.title, note, list:lines, lines:lines.length, steps, problem:null, saved:true, checked:!!entry.checked },
+      `You already have this sheet, so it opened from your library without using Claude. It has ${steps.length} steps.`);
+  }
+  const save = () => { try { localStorage.setItem(SAVED, JSON.stringify({ title:model.title, note:model.note, list:model.list, unfinished:!!model.unfinished, checked:!!model.checked, saved:!!model.saved, seconds:model.seconds||0, tries:model.tries||0, picture:$('preview').src })); } catch(error){} };
 
   const TROUBLE = {
     not_granted:'Claude wasn’t allowed to read the sheet. Reload the page to be asked again.', sampling_disabled:'Claude isn’t available for this account.',
@@ -147,7 +177,7 @@
     try {
       await FoldStore.ready;
       const result = await SheetReader.read(sample, { sheet, earlier, signal:stopper.signal, onTry:attempt => { tries++; latest = attempt; show(attempt.steps, ''); tell(); } });
-      clearInterval(clock); finish({ ...result, unfinished:!!result.failure });
+      clearInterval(clock); finish({ ...result, unfinished:!!result.failure, seconds:Math.round((Date.now()-began)/1000), tries });
       if(result.failure && result.failure.code!=='cancelled'){ say(`${$('status').textContent} ${trouble(result.failure, clockText(), true)}`, true); report(result.failure); }
       $('note').value = '';
     } catch(error){
@@ -177,9 +207,11 @@
       const again = SheetReader.test(old.list);
       if(!again.steps.length) return;
       showSheet(old.picture);
+      await $('preview').decode().catch(() => {});
+      print = FoldStore.printOf($('preview'));
       const bits = atob(old.picture.split(',')[1]);
       sheet = new Blob([Uint8Array.from(bits, c => c.charCodeAt(0))], { type:'image/jpeg' });
-      finish({ title:String(old.title||''), note:String(old.note||''), list:old.list, unfinished:!!old.unfinished, lines:again.lines, steps:again.steps, problem:again.problem });
+      finish({ title:String(old.title||''), note:String(old.note||''), list:old.list, unfinished:!!old.unfinished, checked:!!old.checked, saved:!!old.saved, seconds:+old.seconds||0, tries:+old.tries||0, lines:again.lines, steps:again.steps, problem:again.problem });
       buttons();
     } catch(error){}
   })();

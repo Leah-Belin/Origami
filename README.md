@@ -12,6 +12,7 @@ The goal is to take a printed fold pattern and render its folds.
   Claude reads it, and the folds play in 3D.
 - `dictionary.html` — the **fold dictionary**: bases and other runs of folds
   that many models share.
+- `library.html` — the **library**: every sheet that has been read, by name.
 
 Open any of them in a browser, or serve the repo. There is no build step.
 Three.js is loaded from a CDN.
@@ -67,6 +68,17 @@ marks those steps instead of guessing.
 - `fold-store.js` keeps added patterns and saved models with the page on
   claude.ai (the `db` capability). Only the owner and editors can add.
 
+## The library
+
+- A complete reading is kept by itself in the page's own storage, marked as not
+  checked. "This is right" marks it as checked. A later unchecked reading never
+  replaces a checked one. A reading that got stuck or was cut off isn't kept.
+- `models/<id>` is the short entry for the list and `folds/<id>` holds the folds,
+  written out in full, so changing the dictionary never changes a saved model.
+- The sheet itself isn't stored, only a 24 by 24 gray thumbnail that lets the app
+  recognize the same picture and open the saved folds without using Claude. A
+  different photo of the same sheet, or a tighter crop, may not be recognized.
+
 ## Roadmap
 
 - [x] Lily
@@ -75,5 +87,5 @@ marks those steps instead of guessing.
 - [x] Upload a picture of a sheet and have it read
 - [x] Fold dictionary
 - [ ] Compare a small and a large model on the same sheet, to make reading cheaper
-- [ ] Library of finished models
+- [x] Library of finished models
 - [ ] More moves for uploaded sheets: squash fold, reverse fold, blowing up
