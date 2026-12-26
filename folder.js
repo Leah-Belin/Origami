@@ -121,8 +121,9 @@ const Folder = (() => {
   }
 
   // Takes the frontmost (or backmost) layer at `grab`, cuts it along the line,
-  // and gathers everything still attached to it on that side.
-  function lift(pieces, line, grab, toward, behind){
+  // and gathers everything still attached to it on that side. `layers` can ask
+  // for more: the first few layers there, or 'all'.
+  function lift(pieces, line, grab, toward, behind, layers=1){
     const sign = Math.sign(sideOf(line, grab));
     const start = add(grab, mul(unit(sub(toward, grab)), 0.4));
     const cut = pieces.map(piece => {
@@ -139,9 +140,9 @@ const Folder = (() => {
     });
     const order = pieces.map((_,k) => k);
     if(!behind) order.reverse();
-    const first = order.find(k => cut[k].near && inside(placed(nearPieces[k]), start));
-    if(first === undefined) throw new Error('No paper to fold at '+grab);
-    const moving = new Set([first]), queue = [first];
+    const there = order.filter(k => cut[k].near && inside(placed(nearPieces[k]), start));
+    if(!there.length) throw new Error('No paper to fold at '+grab);
+    const queue = layers==='all' ? order.filter(k => cut[k].near) : there.slice(0, layers), moving = new Set(queue);
     while(queue.length) links[queue.pop()].forEach(k => { if(!moving.has(k)){ moving.add(k); queue.push(k); } });
     return { moving, cut };
   }
@@ -155,12 +156,14 @@ const Folder = (() => {
   }
   const smooth = (a,b,t) => a+(b-a)*t;
 
+  const middle = poly => mul(poly.reduce(add), 1/poly.length);
+
   // One or more folds made at the same time, e.g. both sides to the middle.
   function fold(pieces, step){
     let now = pieces.map((piece,k) => ({ ...piece, group:-1, was:k }));
     const groups = step.bring.map((pair,g) => {
       const line = creaseFor(pair), behind = !!(step.behind && step.behind[g]);
-      const { moving, cut } = lift(now, line, pair[0], pair[1], behind);
+      const { moving, cut } = lift(now, line, pair[0], pair[1], behind, step.layers);
       now = now.flatMap((piece,k) => {
         if(!moving.has(k)) return [piece];
         const parts = [{ ...piece, poly:cut[k].near, group:g }];
@@ -173,7 +176,13 @@ const Folder = (() => {
     let end = now.filter(piece => piece.group < 0);
     groups.forEach(({line, behind}, g) => {
       const turned = now.filter(piece => piece.group===g).reverse().map(piece => ({ ...piece, at:then(piece.at, mirrorIn(line)) }));
-      end = behind ? [...turned, ...end] : [...end, ...turned];
+      if(step.pocket){ // slips in under the layer that is on the outside there
+        const spot = middle(placed(turned.reduce((a,b) => Math.abs(area(a.poly)) > Math.abs(area(b.poly)) ? a : b)));
+        const covers = end.map((piece,k) => k).filter(k => inside(placed(end[k]), spot));
+        if(covers.length < 2) throw new Error('There is no pocket to tuck into there');
+        const cover = behind ? covers[0] : covers[covers.length-1];
+        end.splice(behind ? cover+1 : cover, 0, ...turned);
+      } else end = behind ? [...turned, ...end] : [...end, ...turned];
     });
     const resting = heights(pieces), z0 = now.map(piece => resting[piece.was]), endZ = heights(end), z1 = now.map(piece => endZ[end.findIndex(e => e.poly===piece.poly)]);
     const share = (step.angle || 180)/180;
@@ -193,7 +202,16 @@ const Folder = (() => {
       } };
     });
     const tidy = ({ group, was, ...piece }) => piece;
-    return { end:end.map(tidy), frame, creased: now.map(tidy) };
+    // Undoes this fold on paper that has since been creased into more pieces.
+    const undoFor = later => {
+      const from = later.map(piece => now.findIndex(old => inside(old.poly, middle(piece.poly))));
+      const order = later.map((_,k) => k).sort((a,b) => from[a]-from[b]);
+      return {
+        end: order.map(k => ({ ...later[k], at:now[from[k]].at })),
+        frame: p => { const at = frame(1-p); return order.map(k => ({ poly:later[k].poly, to:at[from[k]].to })); },
+      };
+    };
+    return { end:end.map(tidy), frame, creased: now.map(tidy), undoFor };
   }
 
   function turnOver(pieces){
@@ -205,6 +223,13 @@ const Folder = (() => {
       const c = Math.cos(p*Math.PI), s = Math.sin(p*Math.PI);
       return { poly:piece.poly, to: q => { const w = go(piece.at,q); return [w[0]*c+z*s, w[1], z*c-w[0]*s]; } };
     }) };
+  }
+
+  // Turns the model on the table, clockwise.
+  function rotate(pieces, { degrees }){
+    const z = heights(pieces), by = p => turnBy(-degrees*p*Math.PI/180);
+    const at = p => pieces.map(piece => ({ ...piece, at:then(piece.at, by(p)) }));
+    return { end:at(1), frame: p => at(p).map((piece,k) => ({ poly:piece.poly, to:inSpace(piece, z[k]) })) };
   }
 
   // Moves that bend several creases at once are described by where a few named
@@ -291,9 +316,52 @@ const Folder = (() => {
       ['Ctr','T','TL'], ['Ctr','R','BR'], ['Ctr','T','TR'], ['Ctr','R','TR']] });
   }
 
+  // From an open sheet to one of the 2 standard bases. 4 points of the edge come
+  // together at the bottom: its corners (square base) or the middles of its
+  // sides (triangle base). First the top half folds over, then the sides go in.
+  function collapse(pieces, { base, outside='back' }){
+    const one = pieces[0].at;
+    if(pieces.some(piece => piece.at.some((v,i) => Math.abs(v-one[i]) > (i<4 ? 1e-3 : 0.05)))) throw new Error('The sheet has to be open and flat to collapse it');
+    const flat = undo(one), center = go(one,[0,0]), near = outside==='back' ? 1 : -1;
+    // The meeting point nearest the bottom goes straight down.
+    const meets = base==='square' ? [SHEET.TL,SHEET.TR,SHEET.BR,SHEET.BL] : [SHEET.T,SHEET.R,SHEET.B,SHEET.L];
+    const directions = meets.map(q => { const d = sub(go(one,q), center); return Math.atan2(d[0], -d[1]); }); // 0 is down
+    const lean = directions.reduce((a,b) => Math.abs(b) < Math.abs(a)-1e-6 ? b : a);
+    const far = way => { const m = Math.max(Math.abs(way[0]), Math.abs(way[1])); return mul(way, 50/m); };
+    const names = ['K','KR','SR','FR','F','FL','SL','KL'], points = { C:[0,0] }, size = {}; // counterclockwise from the bottom
+    names.forEach((n,i) => {
+      const turn = lean+i*Math.PI/4, way = [Math.sin(turn), -Math.cos(turn)], q = sub(go(flat, add(center,way)), [0,0]);
+      points[n] = far(q); size[n] = len(points[n]);
+    });
+    const half = Math.SQRT1_2, left = [-1,0,0], right = [1,0,0];
+    const motion = p => {
+      const first = Math.min(1, p/0.45), second = Math.max(0, (p-0.45)/0.55), ease = second*second*(3-2*second);
+      const over = Math.PI*first, part = 38*Math.PI/180*Math.sin(Math.PI*second), side = Math.PI/2*(1-ease);
+      const F = second ? [0,-Math.cos(part),Math.sin(part)*near] : [0,Math.cos(over),Math.sin(over)*near];
+      const K = [0,-Math.cos(part),-Math.sin(part)*near];
+      const SL = [-Math.sin(side),-Math.cos(side),0], SR = [Math.sin(side),-Math.cos(side),0];
+      const mix = (a,b,out) => second ? between(a,b,half,out) : v3.unit(v3.add(a,b));
+      const way = { F, K, SL, SR, FL:mix(SL,F,left), KL:mix(SL,K,left), FR:mix(SR,F,right), KR:mix(SR,K,right) };
+      const spin = lean*(1-first), out = { C:[center[0],center[1],0] };
+      names.forEach(n => {
+        const v = v3.mul(way[n], size[n]), w = go(turnBy(spin), v);
+        out[n] = [center[0]+w[0], center[1]+w[1], v[2]];
+      });
+      return out;
+    };
+    const faces = [['C','KL','K'],['C','KR','K'],['C','KL','SL'],['C','KR','SR'],['C','FL','SL'],['C','FR','SR'],['C','FL','F'],['C','FR','F']];
+    return together(pieces, { points, motion, faces:near>0 ? faces : faces.reverse() });
+  }
+
   // The front point lifts and turns up while the sides fold in along the
   // creases already made, until their raw edges meet on the center line.
-  function liftPoint(pieces, { point, sides, under }){
+  function liftPoint(pieces, { point, sides, under } = {}){
+    if(!point){ // work out which corner is in front
+      const ring = ['TL','T','TR','R','BR','B','BL','L'], front = pieces[pieces.length-1], i = ring.findIndex(n => n.length===2 && front.poly.some(q => len(sub(q,SHEET[n])) < 1e-2));
+      const next = k => ring[(i+k+8)%8], place = n => locate(pieces, SHEET[n]), top = place('Ctr'), tips = ['TL','TR','BR','BL'].map(place);
+      if(i<0 || Math.abs(top[0]) > 0.1 || tips.some(q => len(sub(q, add(top,[0,-50*Math.SQRT2]))) > 0.1)) throw new Error('Lifting a point needs a square base with its open end at the bottom');
+      point = ring[i]; sides = [next(-1),next(1)]; under = [next(-2),next(2)];
+    }
     const share = 2-Math.SQRT2; // where the side creases cross the folded edge
     const points = { Ctr:SHEET.Ctr, X:SHEET[point] };
     [0,1].forEach(i => { points['Y'+i]=SHEET[under[i]]; points['W'+i]=SHEET[sides[i]]; points['P'+i]=mul(SHEET[sides[i]], share); });
@@ -455,29 +523,43 @@ const Folder = (() => {
   }
 
   const MOVES = {
-    fold, turnOver, squareBase, bend,
+    fold, turnOver, rotate, collapse, squareBase, bend,
+    // A step this can't fold: the paper stays as it is and the page says so.
+    skip: pieces => ({ end:pieces, frame:() => rest(pieces) }),
     liftPoint: (pieces, step) => liftPoint(pieces, step),
     pull: (pieces, step) => pull(pieces, step.points),
     tuck,
   };
   // Works out a whole model. Each step gets `before`, `after` and `frame`.
   // An unfold puts the paper back, but keeps the creases that were made.
-  function plan(steps){
-    const corners = ['BL','BR','TR','TL'].map(n => SHEET[n]);
-    let state = [{ poly:corners, at:HERE }], previous = null;
-    return steps.map(step => {
+  // With `partial`, a step that can't be folded ends the list instead of
+  // failing; the reason is on the result as `problem`.
+  function plan(steps, { partial=false } = {}){
+    const corners = ['BL','BR','TR','TL'].map(n => SHEET[n]), out = [];
+    let state = [{ poly:corners, at:HERE }], open = []; // folds that can still be undone
+    for(const step of steps){
       let made;
-      if(step.move==='unfold'){
-        const fold = previous;
-        made = { end:fold.creased, frame:p => fold.frame(1-p) };
-      } else made = MOVES[step.move](state, step);
-      const out = { ...step, before:state, ...made };
-      state = made.end; previous = out;
-      return out;
-    });
+      try {
+        if(step.move==='unfold'){
+          if(!open.length) throw new Error('There is no fold right before this to undo');
+          made = open.pop().undoFor(state);
+        } else {
+          if(!MOVES[step.move]) throw new Error('Unknown move '+step.move);
+          made = MOVES[step.move](state, step);
+          open = step.move==='fold' && !step.angle ? [...open, made] : [];
+        }
+      } catch(error){
+        if(!partial) throw error;
+        out.problem = { step:out.length, message:error.message };
+        break;
+      }
+      out.push({ ...step, before:state, ...made });
+      state = made.end;
+    }
+    return out;
   }
 
-  return { plan, SHEET, HERE, GAP, sub, add, mul, dot, cross, len, unit, mid, go, then, undo, flipped, turnBy, mirrorIn, sideOf, creaseFor, clip, inside, placed,
+  return { plan, area, SHEET, HERE, GAP, sub, add, mul, dot, cross, len, unit, mid, go, then, undo, flipped, turnBy, mirrorIn, sideOf, creaseFor, clip, inside, placed,
     joints, heights, lift, rest, fold, turnOver, together, inSpace, smooth };
 })();
 if(typeof module !== 'undefined') module.exports = Folder;

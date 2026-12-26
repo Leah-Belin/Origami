@@ -1,16 +1,20 @@
 // Shows a model planned by folder.js: draws the paper in 3D and runs the
-// buttons, step list and paper colors on the page.
+// buttons, step list and paper colors on the page. Returns `load`, to show
+// another model instead, and `pictures`, one small image with every step.
 function showModel(steps, finished){
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const el = {};
   ['stepCount','badge','instruction','foldBtn','playBtn','stageCaption','stepsNav','swatches','debugNote','stage','dragHint'].forEach(id => { el[id] = document.getElementById(id); });
-  const plan = Folder.plan(steps), start = Folder.rest(plan[0].before);
+  let plan = [], start = Folder.rest([{ poly:['BL','BR','TR','TL'].map(n => Folder.SHEET[n]), at:Folder.HERE }]);
 
   // How each kind of move is described on the page.
   const KINDS = {
     fold:       { button:'Fold →',       badge:'Fold',      style:'valley',   caption:'one straight crease' },
     unfold:     { button:'Unfold →',     badge:'Unfold',    style:'done',     caption:'the creases stay' },
     turnOver:   { button:'Turn over →',  badge:'Turn over', style:'done',     caption:'the whole model turns, nothing folds' },
+    rotate:     { button:'Turn →',       badge:'Turn',      style:'done',     caption:'the model turns on the table, nothing folds' },
+    collapse:   { button:'Collapse →',   badge:'Collapse',  style:'collapse', caption:'several creases fold at the same time', slow:true },
+    skip:       { button:'Next →',       badge:'Not shown', style:'done',     caption:'the app can’t fold this step yet, so the paper stays as it is' },
     squareBase: { button:'Collapse →',   badge:'Collapse',  style:'collapse', caption:'several creases fold at the same time', slow:true },
     liftPoint:  { button:'Lift →',       badge:'Lift',      style:'collapse', caption:'the sides fold in as the point goes up', slow:true },
     pull:       { button:'Pull →',       badge:'Pull',      style:'collapse', caption:'the fold rolls through the paper', slow:true },
@@ -88,18 +92,22 @@ function showModel(steps, finished){
   };
   // Where each step begins and ends: the middle of the model, its size on
   // screen, and which way it faces.
-  let angle = 0, from = middleOf(start);
-  plan.forEach(step => {
-    step.view = { from, to:middleOf(step.frame(1), step.closest), angle0:angle, angle1:angle+(step.turn||0)*Math.PI/180 };
-    from = step.view.to; angle = step.view.angle1;
-  });
+  function prepare(list){
+    plan = Folder.plan(list, { partial:true });
+    let angle = 0, from = middleOf(start);
+    plan.forEach(step => {
+      step.view = { from, to:middleOf(step.frame(1), step.closest), angle0:angle, angle1:angle+(step.turn||0)*Math.PI/180 };
+      from = step.view.to; angle = step.view.angle1;
+    });
+  }
+  prepare(steps);
   let shown = null;
   function show(index, p){
     const step = plan[index], pieces = step ? step.frame(p) : start;
     const travels = step && (step.move==='pull' || step.move==='tuck');
     const joints = step && !travels ? (step.joints = step.joints || Folder.joints(pieces)) : Folder.joints(pieces);
     draw(pieces, joints);
-    const v = step ? step.view : { from:plan[0].view.from, to:plan[0].view.from, angle0:0, angle1:0 }, mix = (a,b) => a+(b-a)*p;
+    const v = step ? step.view : { from:middleOf(start), to:middleOf(start), angle0:0, angle1:0 }, mix = (a,b) => a+(b-a)*p;
     const center = [0,1,2].map(i => mix(v.from[i], v.to[i]));
     mesh.position.set(-center[0], -center[1], 0); lines.position.copy(mesh.position);
     root.scale.setScalar(center[2]);
@@ -173,7 +181,13 @@ function showModel(steps, finished){
     el.foldBtn.textContent = kind.button;
     el.badge.textContent = kind.badge; el.badge.className = 'badge '+kind.style;
     el.stageCaption.textContent = kind.caption;
-    el.stepsNav.innerHTML = plan.map((s,i) => `<button type="button" class="step-chip${i<at ? ' done' : i===at ? ' current' : ''}" data-step="${i}" aria-label="Jump to step ${i+1}: ${s.label}">${s.label}</button>`).join('');
+    el.stepsNav.replaceChildren(...plan.map((s,i) => {
+      const chip = document.createElement('button');
+      chip.type = 'button'; chip.className = 'step-chip'+(i<at ? ' done' : i===at ? ' current' : '');
+      chip.dataset.step = i; chip.textContent = s.label; chip.setAttribute('aria-label', `Jump to step ${i+1}: ${s.label}`);
+      return chip;
+    }));
+    if(finished.onStep) finished.onStep(step || null, at);
   }
   function jump(n){ at = n; if(n) show(n-1, 1); else show(-1, 0); panel(); }
   function advance(){
@@ -204,5 +218,33 @@ function showModel(steps, finished){
   el.stepsNav.addEventListener('click', e => { const chip = e.target.closest('.step-chip'); if(!chip || animating) return; stop(); jump(parseInt(chip.dataset.step,10)); });
 
   jump(0);
-  window.__model = { plan, show, group, render:() => renderer.render(scene, camera), pieces:() => shown };
+  function load(list, end){
+    stop();
+    finished = end || finished;
+    prepare(list); jump(0);
+    return plan;
+  }
+  // Every step as it ends up, numbered, seen straight on.
+  function pictures(size=210){
+    const across = Math.min(6, Math.max(1, plan.length)), sheet = document.createElement('canvas'), pen = sheet.getContext('2d');
+    sheet.width = across*size; sheet.height = Math.max(1, Math.ceil(plan.length/across))*size;
+    pen.fillStyle = '#DAD5C7'; pen.fillRect(0, 0, sheet.width, sheet.height);
+    pen.fillStyle = '#20242A'; pen.font = '600 18px sans-serif';
+    const was = { at:camera.position.clone(), turn:group.quaternion.clone(), aspect:camera.aspect };
+    group.quaternion.identity(); camera.position.set(0, 0, 162); camera.lookAt(0, 0, 0); camera.aspect = 1; camera.updateProjectionMatrix();
+    renderer.setSize(size*2, size*2, false);
+    plan.forEach((step,i) => {
+      show(i, 1); root.rotation.y = 0;
+      renderer.render(scene, camera);
+      const x = i%across*size, y = Math.floor(i/across)*size;
+      pen.drawImage(renderer.domElement, x, y, size, size);
+      pen.fillText(i+1, x+8, y+22);
+    });
+    camera.position.copy(was.at); camera.lookAt(0, 0, 0); camera.aspect = was.aspect; camera.updateProjectionMatrix();
+    group.quaternion.copy(was.turn);
+    resize(); jump(at);
+    return sheet;
+  }
+  window.__model = { get plan(){ return plan; }, show, group, render:() => renderer.render(scene, camera), pieces:() => shown };
+  return { load, pictures, jump };
 }

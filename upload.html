@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fold Along</title>
+<meta name="claude:search" content="Fold Along: upload a picture of an origami instruction sheet and Claude reads the diagrams, then the page folds the paper step by step in 3D. Also shows finished models to fold along with. An origami diagram reader and folding simulator.">
+<link rel="stylesheet" href="style.css">
+<style>
+  .sheet-row{ display:grid; grid-template-columns:minmax(0,480px) minmax(0,1fr); gap:1.75rem; margin-bottom:1.75rem; align-items:stretch; }
+  .drop{ display:grid; place-items:center; min-height:260px; padding:1rem; border:2px dashed var(--border); border-radius:14px; background:var(--surface); text-align:center; cursor:pointer; color:var(--ink-muted); overflow:hidden; }
+  .drop:hover, .drop.over{ border-color:var(--accent-mountain); }
+  .drop:focus-within{ outline:2px solid var(--focus); outline-offset:2px; }
+  .drop b{ display:block; color:var(--ink); font-size:1.05rem; margin-bottom:.3rem; }
+  .drop img{ display:block; max-width:100%; max-height:420px; border-radius:6px; }
+  .drop input{ position:absolute; opacity:0; pointer-events:none; width:1px; height:1px; }
+  .reader{ display:flex; flex-direction:column; }
+  .reader h2, .fix h2{ margin:0 0 .6rem; font-size:1.05rem; }
+  .status{ margin:0 0 1.1rem; color:var(--ink-muted); line-height:1.55; }
+  .status.bad{ color:var(--badge-valley-fg); }
+  .fix{ margin-top:1.75rem; }
+  .fix textarea{ width:100%; min-height:84px; padding:.75rem .85rem; font:16px/1.45 'IBM Plex Sans', system-ui, sans-serif; color:var(--ink); background:var(--surface-2); border:1px solid var(--border); border-radius:9px; resize:vertical; margin-bottom:.8rem; }
+  .fix textarea:focus-visible{ outline:2px solid var(--focus); outline-offset:2px; }
+  .fix p{ margin:0 0 .8rem; color:var(--ink-muted); line-height:1.5; }
+  [hidden]{ display:none !important; }
+  @media (max-width:780px){ .sheet-row{ grid-template-columns:minmax(0,1fr); } }
+</style>
+</head>
+<body>
+
+<div class="site-bar">
+  <div class="site-bar-inner">
+    <span class="site-title">Fold Along</span>
+    <nav class="site-nav">
+      <a href="index.html">Crane</a>
+      <a href="lily.html">Lily</a>
+      <a href="upload.html" class="current" aria-current="page">Your sheet</a>
+    </nav>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<div class="wrap">
+  <header>
+    <h1 id="title">Fold your own sheet</h1>
+  </header>
+  <p class="progress-note">Upload a picture of an origami instruction sheet. Claude reads the diagrams, and the folds play here in 3D.</p>
+
+  <main>
+    <div class="sheet-row">
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif">
+        <span id="dropText"><b>Choose a picture of a sheet</b>or drop it here</span>
+        <img id="preview" alt="Your instruction sheet" hidden>
+      </label>
+      <section class="panel reader">
+        <h2>Read the sheet</h2>
+        <p class="status" id="status" role="status">Clear, printed diagrams with arrows and dashed lines work best.</p>
+        <div class="controls">
+          <button id="readBtn" class="primary" aria-disabled="true">Read this sheet</button>
+          <button id="stopBtn" hidden>Stop</button>
+        </div>
+      </section>
+    </div>
+
+    <div id="result" hidden>
+      <div class="board">
+        <div class="stage-card">
+          <div class="stage-outer" id="stage" tabindex="0" role="application" aria-label="3D model of your sheet being folded, draggable to rotate — use arrow keys when focused to rotate.">
+            <div class="drag-hint" id="dragHint" aria-hidden="true">↻ Drag to rotate</div>
+          </div>
+          <p class="stage-caption" id="stageCaption"></p>
+        </div>
+        <div class="panel">
+          <div class="panel-top">
+            <span class="step-count" id="stepCount"></span>
+            <span class="badge valley" id="badge"></span>
+          </div>
+          <p class="instruction" id="instruction" aria-live="polite" aria-atomic="true"></p>
+          <div class="controls">
+            <button id="foldBtn" class="primary">Fold →</button>
+            <button id="playBtn">▶ Play all</button>
+          </div>
+          <p class="swatch-label">Jump to a step</p>
+          <div class="steps-nav" id="stepsNav"></div>
+          <p class="swatch-label">Paper color</p>
+          <div class="swatches" id="swatches"></div>
+          <p class="debug-note" id="debugNote"></p>
+        </div>
+      </div>
+      <section class="panel fix">
+        <h2>Doesn’t match your sheet?</h2>
+        <p>Say what’s wrong, or leave this empty and Claude will compare every step with the picture.</p>
+        <textarea id="note" aria-label="What’s wrong" placeholder="At step 6 only the front flap should fold"></textarea>
+        <div class="controls"><button id="fixBtn">Check and fix</button></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script src="folder.js"></script>
+<script src="viewer.js"></script>
+<script src="sheet-reader.js"></script>
+<script src="upload.js"></script>
+</body>
+</html>
