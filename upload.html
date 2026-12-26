@@ -22,6 +22,14 @@
   .fix textarea{ width:100%; min-height:84px; padding:.75rem .85rem; font:16px/1.45 'IBM Plex Sans', system-ui, sans-serif; color:var(--ink); background:var(--surface-2); border:1px solid var(--border); border-radius:9px; resize:vertical; margin-bottom:.8rem; }
   .fix textarea:focus-visible{ outline:2px solid var(--focus); outline-offset:2px; }
   .fix p{ margin:0 0 .8rem; color:var(--ink-muted); line-height:1.5; }
+  .found{ border-top:1px solid var(--border); padding-top:1.1rem; margin-top:1.1rem; }
+  .found b{ color:var(--ink); }
+  .found label{ display:block; margin-bottom:.8rem; color:var(--ink); }
+  .found input{ display:block; width:100%; min-height:44px; margin-top:.35rem; padding:.6rem .85rem; font:16px/1.45 'IBM Plex Sans', system-ui, sans-serif; color:var(--ink); background:var(--surface-2); border:1px solid var(--border); border-radius:9px; }
+  .found input:focus-visible{ outline:2px solid var(--focus); outline-offset:2px; }
+  .fix p.bad{ color:var(--badge-valley-fg); }
+  .fix a{ color:var(--accent-mountain); }
+  .fix p:last-child{ margin-bottom:0; }
   [hidden]{ display:none !important; }
   @media (max-width:780px){ .sheet-row{ grid-template-columns:minmax(0,1fr); } }
 </style>
@@ -35,6 +43,7 @@
       <a href="index.html">Crane</a>
       <a href="lily.html">Lily</a>
       <a href="upload.html" class="current" aria-current="page">Your sheet</a>
+      <a href="dictionary.html">Dictionary</a>
     </nav>
   </div>
 </div>
@@ -95,12 +104,21 @@
         <textarea id="note" aria-label="What’s wrong" placeholder="At step 6 only the front flap should fold"></textarea>
         <div class="controls"><button id="fixBtn">Check and fix</button></div>
       </section>
+      <section class="panel fix" id="approve" hidden>
+        <h2>Does every fold match?</h2>
+        <p>Then the app can look for runs of folds worth adding to the <a href="dictionary.html">fold dictionary</a>, so Claude doesn’t have to work them out again. This doesn’t use Claude.</p>
+        <div class="controls"><button id="rightBtn">This is right</button></div>
+        <p id="rightNote" role="status" hidden></p>
+        <div id="found"></div>
+      </section>
     </div>
   </main>
 </div>
 
 <script src="folder.js"></script>
 <script src="viewer.js"></script>
+<script src="fold-dictionary.js"></script>
+<script src="fold-store.js"></script>
 <script src="sheet-reader.js"></script>
 <script src="upload.js"></script>
 <!-- Keeps what was typed when a new version of the page is published. -->

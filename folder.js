@@ -36,6 +36,13 @@ const Folder = (() => {
   const creaseFor = ([a,b]) => { const d = unit(sub(b,a)); return { p:mid(a,b), d:[-d[1],d[0]] }; };
 
   const area = poly => { let s = 0; poly.forEach((p,i) => { s += cross(p, poly[(i+1)%poly.length]); }); return s/2; };
+  // The outline around a set of points, counterclockwise.
+  function hull(points){
+    // Rounded first: points that differ by a hair would sort in the wrong order.
+    const list = points.map(p => p.map(v => Math.round(v*1000)/1000)).sort((a,b) => a[0]-b[0] || a[1]-b[1]), turn = (a,b,c) => cross(sub(b,a), sub(c,a));
+    const side = way => way.reduce((out,p) => { while(out.length>1 && turn(out[out.length-2], out[out.length-1], p) <= 0.3) out.pop(); out.push(p); return out; }, []).slice(0,-1);
+    return [...side(list), ...side([...list].reverse())];
+  }
   // The part of a convex polygon on the side of a line where `sign` points.
   function clip(poly, line, sign){
     const out = [];
@@ -141,7 +148,7 @@ const Folder = (() => {
     const order = pieces.map((_,k) => k);
     if(!behind) order.reverse();
     const there = order.filter(k => cut[k].near && inside(placed(nearPieces[k]), start));
-    if(!there.length) throw new Error('No paper to fold at '+grab);
+    if(!there.length) throw new Error('No paper to fold at '+grab.map(v => Math.round(v*10)/10+0));
     const queue = layers==='all' ? order.filter(k => cut[k].near) : there.slice(0, layers), moving = new Set(queue);
     while(queue.length) links[queue.pop()].forEach(k => { if(!moving.has(k)){ moving.add(k); queue.push(k); } });
     return { moving, cut };
@@ -358,7 +365,7 @@ const Folder = (() => {
   function liftPoint(pieces, { point, sides, under } = {}){
     if(!point){ // work out which corner is in front
       const ring = ['TL','T','TR','R','BR','B','BL','L'], front = pieces[pieces.length-1], i = ring.findIndex(n => n.length===2 && front.poly.some(q => len(sub(q,SHEET[n])) < 1e-2));
-      const next = k => ring[(i+k+8)%8], place = n => locate(pieces, SHEET[n]), top = place('Ctr'), tips = ['TL','TR','BR','BL'].map(place);
+      const next = k => ring[(i+k+8)%8], place = n => locate(pieces, SHEET[n]), top = place('Ctr'), tips = i<0 ? [] : [next(-2),next(0),next(2)].map(place);
       if(i<0 || Math.abs(top[0]) > 0.1 || tips.some(q => len(sub(q, add(top,[0,-50*Math.SQRT2]))) > 0.1)) throw new Error('Lifting a point needs a square base with its open end at the bottom');
       point = ring[i]; sides = [next(-1),next(1)]; under = [next(-2),next(2)];
     }
@@ -533,10 +540,11 @@ const Folder = (() => {
   // Works out a whole model. Each step gets `before`, `after` and `frame`.
   // An unfold puts the paper back, but keeps the creases that were made.
   // With `partial`, a step that can't be folded ends the list instead of
-  // failing; the reason is on the result as `problem`.
-  function plan(steps, { partial=false } = {}){
+  // failing; the reason is on the result as `problem`. `from` is the paper to
+  // start with, if it isn't a flat sheet.
+  function plan(steps, { partial=false, from=null } = {}){
     const corners = ['BL','BR','TR','TL'].map(n => SHEET[n]), out = [];
-    let state = [{ poly:corners, at:HERE }], open = []; // folds that can still be undone
+    let state = from || [{ poly:corners, at:HERE }], open = []; // folds that can still be undone
     for(const step of steps){
       let made;
       try {
@@ -559,7 +567,7 @@ const Folder = (() => {
     return out;
   }
 
-  return { plan, area, SHEET, HERE, GAP, sub, add, mul, dot, cross, len, unit, mid, go, then, undo, flipped, turnBy, mirrorIn, sideOf, creaseFor, clip, inside, placed,
+  return { plan, area, hull, SHEET, HERE, GAP, sub, add, mul, dot, cross, len, unit, mid, go, then, undo, flipped, turnBy, mirrorIn, sideOf, creaseFor, clip, inside, placed,
     joints, heights, lift, rest, fold, turnOver, together, inSpace, smooth };
 })();
 if(typeof module !== 'undefined') module.exports = Folder;

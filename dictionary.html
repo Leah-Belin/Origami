@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fold dictionary</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .entries{ display:flex; flex-wrap:wrap; gap:.6rem; margin:0 0 1.2rem; }
+  .entries button[aria-pressed="true"]{ background:var(--accent-mountain); border-color:var(--accent-mountain); color:#fff; }
+  .about{ margin:0 0 1.75rem; line-height:1.55; max-width:70ch; }
+  .about h2{ margin:0 0 .4rem; font-size:1.15rem; }
+  .about p{ margin:0 0 .6rem; }
+  .about .where{ color:var(--ink-muted); }
+  [hidden]{ display:none !important; }
+</style>
+</head>
+<body>
+
+<div class="site-bar">
+  <div class="site-bar-inner">
+    <span class="site-title">Fold Along</span>
+    <nav class="site-nav">
+      <a href="index.html">Crane</a>
+      <a href="lily.html">Lily</a>
+      <a href="upload.html">Your sheet</a>
+      <a href="dictionary.html" class="current" aria-current="page">Dictionary</a>
+    </nav>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<div class="wrap">
+  <header>
+    <h1>Fold dictionary</h1>
+  </header>
+  <p class="progress-note">Folds that many models share. When Claude spots one of these on a sheet, it uses the folds here instead of working them out again.</p>
+
+  <main>
+    <div class="entries" id="entries" role="group" aria-label="Patterns"></div>
+    <section class="about" aria-live="polite">
+      <h2 id="name"></h2>
+      <p id="look"></p>
+      <p class="where" id="where"></p>
+      <button id="removeBtn" hidden>Remove from dictionary</button>
+    </section>
+    <div class="board">
+      <div class="stage-card">
+        <div class="stage-outer" id="stage" tabindex="0" role="application" aria-label="3D model of the pattern being folded, draggable to rotate — use arrow keys when focused to rotate.">
+          <div class="drag-hint" id="dragHint" aria-hidden="true">↻ Drag to rotate</div>
+        </div>
+        <p class="stage-caption" id="stageCaption"></p>
+      </div>
+      <div class="panel">
+        <div class="panel-top">
+          <span class="step-count" id="stepCount"></span>
+          <span class="badge valley" id="badge"></span>
+        </div>
+        <p class="instruction" id="instruction" aria-live="polite" aria-atomic="true"></p>
+        <div class="controls">
+          <button id="foldBtn" class="primary">Fold →</button>
+          <button id="playBtn">▶ Play all</button>
+        </div>
+        <p class="swatch-label">Jump to a step</p>
+        <div class="steps-nav" id="stepsNav"></div>
+        <p class="swatch-label">Paper color</p>
+        <div class="swatches" id="swatches"></div>
+        <p class="debug-note" id="debugNote"></p>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="folder.js"></script>
+<script src="viewer.js"></script>
+<script src="fold-dictionary.js"></script>
+<script src="fold-store.js"></script>
+<script src="dictionary.js"></script>
+</body>
+</html>

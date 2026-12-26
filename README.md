@@ -10,8 +10,10 @@ The goal is to take a printed fold pattern and render its folds.
 - `lily.html` — a traditional **lily**, 59 steps.
 - `upload.html` — **your own sheet**: upload a picture of an instruction sheet,
   Claude reads it, and the folds play in 3D.
+- `dictionary.html` — the **fold dictionary**: bases and other runs of folds
+  that many models share.
 
-Open either file in a browser, or serve the repo. There is no build step.
+Open any of them in a browser, or serve the repo. There is no build step.
 Three.js is loaded from a CDN.
 
 ## How the crane works
@@ -52,10 +54,26 @@ else the page says that Claude isn't available.
 Squash folds, reverse folds and blowing air in can't be shown yet. The reader
 marks those steps instead of guessing.
 
+## The fold dictionary
+
+- `fold-dictionary.js` holds the entries as finished lists of folds. The reader
+  writes an entry as 1 step, and the app fills in its folds.
+- An entry for a flap is placed by where its first fold goes from and to. It is
+  turned, mirrored and resized to fit, and only used if every fold would move
+  paper of the same shape as in the original.
+- "This is right" on the sheet page saves the model's folds and looks for runs
+  that repeat, or that match a saved model. `suggest` does this by comparing
+  shapes, without Claude. The person names the ones worth keeping.
+- `fold-store.js` keeps added patterns and saved models with the page on
+  claude.ai (the `db` capability). Only the owner and editors can add.
+
 ## Roadmap
 
 - [x] Lily
 - [x] Crane, from a list of folds
 - [ ] Move the lily to `folder.js` (needs a squash fold and curling)
 - [x] Upload a picture of a sheet and have it read
+- [x] Fold dictionary
+- [ ] Compare a small and a large model on the same sheet, to make reading cheaper
+- [ ] Library of finished models
 - [ ] More moves for uploaded sheets: squash fold, reverse fold, blowing up

@@ -1,11 +1,11 @@
 // Shows a model planned by folder.js: draws the paper in 3D and runs the
 // buttons, step list and paper colors on the page. Returns `load`, to show
-// another model instead, and `pictures`, one small image with every step.
+// another model instead (without showing its first `skip` steps), and `pictures`, one small image with every step.
 function showModel(steps, finished){
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const el = {};
   ['stepCount','badge','instruction','foldBtn','playBtn','stageCaption','stepsNav','swatches','debugNote','stage','dragHint'].forEach(id => { el[id] = document.getElementById(id); });
-  let plan = [], start = Folder.rest([{ poly:['BL','BR','TR','TL'].map(n => Folder.SHEET[n]), at:Folder.HERE }]);
+  let plan = [], start = [];
 
   // How each kind of move is described on the page.
   const KINDS = {
@@ -92,8 +92,10 @@ function showModel(steps, finished){
   };
   // Where each step begins and ends: the middle of the model, its size on
   // screen, and which way it faces.
-  function prepare(list){
-    plan = Folder.plan(list, { partial:true });
+  function prepare(list, skip=0){
+    const whole = Folder.plan(list, { partial:true });
+    plan = whole.slice(skip);
+    start = Folder.rest(plan.length ? plan[0].before : whole.length ? whole[whole.length-1].end : [{ poly:['BL','BR','TR','TL'].map(n => Folder.SHEET[n]), at:Folder.HERE }]);
     let angle = 0, from = middleOf(start);
     plan.forEach(step => {
       step.view = { from, to:middleOf(step.frame(1), step.closest), angle0:angle, angle1:angle+(step.turn||0)*Math.PI/180 };
@@ -218,10 +220,10 @@ function showModel(steps, finished){
   el.stepsNav.addEventListener('click', e => { const chip = e.target.closest('.step-chip'); if(!chip || animating) return; stop(); jump(parseInt(chip.dataset.step,10)); });
 
   jump(0);
-  function load(list, end){
+  function load(list, end, skip=0){
     stop();
     finished = end || finished;
-    prepare(list); jump(0);
+    prepare(list, skip); jump(0);
     return plan;
   }
   // Every step as it ends up, numbered, seen straight on.

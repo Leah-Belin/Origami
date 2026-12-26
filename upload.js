@@ -22,6 +22,53 @@
     buttons();
   })();
 
+  // ---- Folds that are right can teach the dictionary ----
+  const node = (tag, text, more={}) => Object.assign(document.createElement(tag), { textContent:text||'' }, more);
+  function askRight(){
+    $('approve').hidden = !FoldStore.canSave || !model || !!model.problem || !model.steps.length;
+    $('rightBtn').hidden = false; $('rightNote').hidden = true; $('found').replaceChildren();
+  }
+  const rightNote = (text, bad=false) => { $('rightNote').textContent = text; $('rightNote').hidden = false; $('rightNote').classList.toggle('bad', bad); };
+  $('rightBtn').addEventListener('click', async () => {
+    if(!model || stopper || $('rightBtn').getAttribute('aria-disabled')==='true') return;
+    const mine = model;
+    off($('rightBtn'), true); rightNote('Looking for folds that repeat…');
+    try {
+      const others = await FoldStore.models();
+      await FoldStore.saveModel(mine.title || 'Untitled', mine.steps);
+      if(model!==mine) return;
+      const found = FoldDictionary.suggest(mine.steps, others);
+      $('rightBtn').hidden = true;
+      rightNote(found.length ? 'Saved. These folds look worth a name:' : 'Saved. There’s nothing new for the dictionary in this one, but it will be compared with the models you save later.');
+      $('found').replaceChildren(...found.map(card));
+    } catch(error){ console.error(error); if(model===mine) rightNote(FoldStore.why(error), true); }
+    finally { off($('rightBtn'), false); }
+  });
+  let cards = 0;
+  function card(run){
+    const box = node('div', '', { className:'found' }), about = node('p'), n = ++cards;
+    const where = run.titles.length ? ` and in ${run.titles.map(t => `“${t}”`).join(', ')}` : '', here = run.count-run.titles.length;
+    about.append(node('b', `Steps ${run.start+1} to ${run.start+run.length}`), run.place==='sheet' ? `: the same beginning as ${run.titles.map(t => `“${t}”`).join(', ')}.` : ` ${here > 1 ? `happen ${here} times here` : 'are here'}${where}.`, ` ${run.steps.map(s => s.label).join(', ')}.`);
+    const name = node('input', '', { id:`foundName${n}`, maxLength:40, autocomplete:'off' }), look = node('input', '', { id:`foundLook${n}`, maxLength:300, autocomplete:'off' });
+    const nameLabel = node('label', 'Name'), lookLabel = node('label', 'How to spot it on a sheet (optional)'), row = node('div', '', { className:'controls' }), result = node('p', '', { hidden:true });
+    nameLabel.append(name); lookLabel.append(look); result.setAttribute('role','status');
+    const watch = node('button', 'Show me', { type:'button' }), add = node('button', 'Add to dictionary', { type:'button', className:'primary' });
+    watch.addEventListener('click', () => { viewer.jump(run.start); $('stage').scrollIntoView({ block:'center', behavior:'smooth' }); });
+    add.addEventListener('click', async () => {
+      if(add.getAttribute('aria-disabled')==='true') return;
+      const tell = (text, bad) => { result.textContent = text; result.hidden = false; result.classList.toggle('bad', !!bad); };
+      if(!name.value.trim()){ tell('Give it a name first.', true); name.focus(); return; }
+      off(add, true); tell('Saving…');
+      try {
+        const added = await FoldStore.savePattern({ name:name.value, look:look.value.trim() || `${run.steps.map(s => s.label).join(', ')}. It starts like this: ${run.steps[0].text}`, place:run.place, before:run.before, steps:run.steps });
+        nameLabel.remove(); lookLabel.remove(); add.remove();
+        tell(`Added as “${added.name}”. Claude can use it from the next sheet on.`);
+      } catch(error){ console.error(error); tell(FoldStore.why(error), true); off(add, false); }
+    });
+    row.append(add, watch); box.append(about, nameLabel, lookLabel, row, result);
+    return box;
+  }
+
   // ---- The picture ----
   async function choose(file){
     if(!file || stopper) return;
@@ -59,10 +106,14 @@
     $('title').textContent = result.title || 'Your sheet';
     show(result.steps, result.title);
     const missing = result.steps.filter(s => s.move==='skip').length, parts = [`Found ${result.steps.length} steps.`];
+    const used = new Map();
+    result.list.slice(0, result.lines).forEach(line => { const entry = line && line.name && FoldDictionary.find(line.name); if(entry) used.set(entry.name, (used.get(entry.name)||0)+(entry.place==='flap' && Array.isArray(line.places) ? line.places.length : 1)); });
+    if(used.size) parts.push(`From the dictionary: ${[...used].map(([name,n]) => n > 1 ? `${name} (${n} times)` : name).join(', ')}.`);
     if(missing) parts.push(`${missing} of them ${missing===1 ? 'is a kind' : 'are kinds'} of fold the app can’t show yet.`);
     if(result.problem) parts.push(`It got stuck after step ${result.steps.length}. “Check and fix” below may get further.`);
     if(result.note) parts.push(result.note);
     say(parts.join(' '), !!result.problem);
+    askRight();
     save();
   }
   const save = () => { try { localStorage.setItem(SAVED, JSON.stringify({ title:model.title, note:model.note, list:model.list, picture:$('preview').src })); } catch(error){} };
@@ -81,17 +132,18 @@
     const clock = setInterval(tell, 1000);
     function tell(){
       const s = Math.floor((Date.now()-began)/1000), time = `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
-      say(!tries ? `Claude is studying the sheet… ${time}` : `Try ${tries}: ${latest.steps.length} of ${latest.list.length} steps fold. Claude is checking them against the sheet… ${time}`);
+      say(!tries ? `Claude is studying the sheet… ${time}` : `Try ${tries}: ${latest.lines} of ${latest.list.length} steps fold. Claude is checking them against the sheet… ${time}`);
     }
-    tell();
+    tell(); $('approve').hidden = true;
     try {
+      await FoldStore.ready;
       const result = await SheetReader.read(sample, { sheet, earlier, signal:stopper.signal, onTry:attempt => { tries++; latest = attempt; show(attempt.steps, ''); tell(); } });
       clearInterval(clock); finish(result);
       if(result.failure && result.failure.code!=='cancelled') say(`${$('status').textContent} ${TROUBLE[result.failure.code] || 'Claude was interrupted, so this may be unfinished.'}`, true);
       $('note').value = '';
     } catch(error){
       clearInterval(clock);
-      if(model) show(model.steps, model.title);
+      if(model){ show(model.steps, model.title); askRight(); }
       if(error && error.code==='cancelled') say('Stopped.');
       else { say((error && TROUBLE[error.code]) || 'Something went wrong while reading. Please try again.', true); console.error(error); }
     }
@@ -111,12 +163,14 @@
     try {
       const old = JSON.parse(localStorage.getItem(SAVED));
       if(!old || !Array.isArray(old.list) || !String(old.picture).startsWith('data:image/')) return;
+      await FoldStore.ready; // the list may use patterns that were added
+      if(sheet || stopper) return;
       const again = SheetReader.test(old.list);
       if(!again.steps.length) return;
       showSheet(old.picture);
       const bits = atob(old.picture.split(',')[1]);
       sheet = new Blob([Uint8Array.from(bits, c => c.charCodeAt(0))], { type:'image/jpeg' });
-      finish({ title:String(old.title||''), note:String(old.note||''), list:old.list, steps:again.steps, problem:again.problem });
+      finish({ title:String(old.title||''), note:String(old.note||''), list:old.list, lines:again.lines, steps:again.steps, problem:again.problem });
       buttons();
     } catch(error){}
   })();
