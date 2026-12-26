@@ -51,7 +51,7 @@ const FoldStore = (() => {
       await ready;
       if(!db) return [];
       const saved = await within(db.collection('models').orderBy('saved','desc').limit(1000).get(), 10000);
-      return saved.docs.map(doc => ({ ...doc.data(), id:doc.id })).filter(m => m.title && (m.checked || canSave));
+      return saved.docs.map(doc => { const d = doc.data(); return { ...d, id:doc.id, end:d.end || (d.checked ? 'last' : 'early') }; }).filter(m => m.title && (m.checked || canSave));
     })().catch(error => { list = null; throw error; });
   }
   async function open(entry){
@@ -60,16 +60,19 @@ const FoldStore = (() => {
   }
   // Keeps a model. The same sheet replaces its earlier reading, except that a
   // reading nobody checked never replaces one that somebody did.
-  async function keep({ title, steps, lines=[], note='', print='', checked=false, seconds=0, tries=0 }){
+  async function keep({ title, steps, lines=[], note='', print='', checked=false, seconds=0, tries=0, end='early' }){
     await ready;
     if(!db) throw { code:'nowhere' };
     if(!canSave) throw { code:'invalid_argument' };
     const all = await library(), folds = JSON.stringify(FoldDictionary.clean(steps)), same = code(folds);
     const old = all.find(m => sameSheet(m.print, print)) || all.find(m => m.same===same);
     title = String(title||'').trim().slice(0,60) || 'Untitled';
-    if(old && !checked && (old.checked || old.same===same)) return { entry:old, kept:old.same===same };
+    if(checked) end = end==='blocked' ? end : 'last';
+    // A reading that stopped early is kept too, so nothing is lost, but it never replaces a fuller one.
+    const worse = old && !checked && (old.checked || end==='early' && (old.end!=='early' || steps.length < old.count));
+    if(old && !checked && (worse || old.same===same && old.end===end)) return { entry:old, kept:old.same===same };
     const id = old ? old.id : `${slug(title)||'model'}-${code(folds+print)}`, saved = new Date().toISOString();
-    const entry = { title, count:steps.length, same, print, checked, saved, missing:steps.filter(s => s.move==='skip').length, seconds:seconds || (old && old.seconds) || 0, tries:tries || (old && old.tries) || 0 };
+    const entry = { title, count:steps.length, same, print, checked, end, saved, missing:steps.filter(s => s.move==='skip').length, seconds:seconds || (old && old.seconds) || 0, tries:tries || (old && old.tries) || 0 };
     await db.doc('folds/'+id).set({ title, folds, lines:JSON.stringify(lines), note, checked, saved });
     await db.doc('models/'+id).set(entry);
     if(old) all.splice(all.indexOf(old),1);
@@ -122,10 +125,13 @@ const FoldStore = (() => {
   async function report(trouble){
     if(db && canSave) await db.doc('trouble/latest').set({ ...trouble, when:new Date().toISOString() }).catch(() => {});
   }
+  // The copy on GitHub can't reach Claude or the library. This leads to the one that can.
+  const HOME = 'https://claude.ai/artifact/1XhqgjMgs6dBcUhFzwfYnD';
+  const homeLink = () => Object.assign(document.createElement('a'), { href:HOME, textContent:'Open Fold Along in Claude' });
   const why = error => error instanceof Error ? error.message : ({
     nowhere:'Saving only works when Fold Along is opened from Claude.', slow:'That’s taking too long. Try again in a moment.',
     invalid_argument:'Only the owner and editors of this page can add to it.', quota_exceeded:'The storage for this page is full.',
   })[error && error.code] || 'That couldn’t be saved. Try again in a moment.';
 
-  return { ready, savePattern, removePattern, library, open, keep, removeModel, models, printOf, sameSheet, likeness, report, why, get canSave(){ return canSave; }, get failed(){ return failed; } };
+  return { ready, savePattern, removePattern, library, open, keep, removeModel, models, printOf, sameSheet, likeness, report, homeLink, why, get canSave(){ return canSave; }, get failed(){ return failed; } };
 })();

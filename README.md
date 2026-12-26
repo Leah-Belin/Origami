@@ -70,9 +70,9 @@ marks those steps instead of guessing.
 
 ## The library
 
-- A complete reading is kept by itself in the page's own storage, marked as not
-  checked. "This is right" marks it as checked. A later unchecked reading never
-  replaces a checked one. A reading that got stuck or was cut off isn't kept.
+- A reading is kept by itself in the page's own storage, marked as not checked,
+  and as not finished if it stopped before the last picture. "This is right" marks it as checked. A later unchecked reading never
+  replaces a checked one. One that got stuck isn't kept.
 - `models/<id>` is the short entry for the list and `folds/<id>` holds the folds,
   written out in full, so changing the dictionary never changes a saved model.
 - The sheet itself isn't stored, only a 24 by 24 gray thumbnail that lets the app

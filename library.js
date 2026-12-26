@@ -9,7 +9,7 @@
     const words = plain($('search').value).split(/\s+/).filter(Boolean), found = [...all, ...OWN].filter(m => words.every(w => plain(m.title).includes(w)));
     $('entries').replaceChildren(...found.map(m => {
       const item = document.createElement(m.href ? 'a' : 'button'), small = document.createElement('small');
-      small.textContent = `${m.count} steps${m.href || m.checked ? '' : ', not checked yet'}`;
+      small.textContent = `${m.count} steps${m.href || m.checked ? '' : m.end==='early' ? ' so far, not finished' : ', not checked yet'}`;
       item.append(m.title, small);
       if(m.href) item.href = m.href;
       else { item.type = 'button'; item.setAttribute('aria-pressed', !!current && m.id===current.id); item.addEventListener('click', () => pick(m)); }
@@ -25,7 +25,7 @@
       if(mine!==wanted) return;
       current = entry; sure = false;
       $('name').textContent = entry.title;
-      $('about').textContent = [entry.checked ? 'Checked against its sheet.' : 'Read by Claude, not checked by anyone yet. To check it, open its picture on the Your sheet page.',
+      $('about').textContent = [entry.checked ? 'Checked against its sheet.' : entry.end==='early' ? 'Claude stopped before the end of this sheet. To finish it, choose its picture on the Your sheet page and press “Keep going”.' : 'Read by Claude, not checked by anyone yet. To check it, open its picture on the Your sheet page.',
         entry.missing ? `${entry.missing} of its steps ${entry.missing===1 ? 'is a kind' : 'are kinds'} of fold the app can’t show yet.` : '', note].filter(Boolean).join(' ');
       $('removeBtn').hidden = !FoldStore.canSave; $('removeBtn').textContent = 'Remove from library';
       $('result').hidden = false;
@@ -46,7 +46,7 @@
   list();
   FoldStore.library().then(models => {
     all = models; loaded = true; list();
-    if(!window.claude) $('state').textContent = 'Models read from sheets are only here when Fold Along is opened from Claude.';
+    if(!window.claude) $('state').replaceChildren('This copy of Fold Along can’t open the sheets you’ve read. ', FoldStore.homeLink(), '.');
     const m = linked(); if(m) pick(m);
   }).catch(() => { $('state').textContent = 'The library couldn’t be reached. Reload the page to try again.'; });
 })();
