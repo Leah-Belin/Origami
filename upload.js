@@ -25,7 +25,8 @@
   // ---- Folds that are right can teach the dictionary ----
   const node = (tag, text, more={}) => Object.assign(document.createElement(tag), { textContent:text||'' }, more);
   function askRight(){
-    $('approve').hidden = !FoldStore.canSave || !model || !!model.problem || !model.steps.length;
+    $('approve').hidden = !FoldStore.canSave || !model || !!model.problem || !!model.unfinished || !model.steps.length;
+    $('fixBtn').textContent = model && model.unfinished ? 'Keep going' : 'Check and fix';
     $('rightBtn').hidden = false; $('rightNote').hidden = true; $('found').replaceChildren();
   }
   const rightNote = (text, bad=false) => { $('rightNote').textContent = text; $('rightNote').hidden = false; $('rightNote').classList.toggle('bad', bad); };
@@ -116,7 +117,7 @@
     askRight();
     save();
   }
-  const save = () => { try { localStorage.setItem(SAVED, JSON.stringify({ title:model.title, note:model.note, list:model.list, picture:$('preview').src })); } catch(error){} };
+  const save = () => { try { localStorage.setItem(SAVED, JSON.stringify({ title:model.title, note:model.note, list:model.list, unfinished:!!model.unfinished, picture:$('preview').src })); } catch(error){} };
 
   const TROUBLE = {
     not_granted:'Claude wasn’t allowed to read the sheet. Reload the page to be asked again.', sampling_disabled:'Claude isn’t available for this account.',
@@ -124,28 +125,36 @@
     image_rejected:'Claude couldn’t open that picture. Try a PNG or JPG.', refused:'Claude declined to read this picture.',
     nothing_read:'Claude couldn’t find folds in this picture. A larger, sharper picture may help.',
   };
+  // Every message says why, so a problem can be tracked down.
+  function trouble(error, time, any){
+    const code = (error && error.code) || (error && error.message) || 'unknown';
+    if(error && TROUBLE[error.code]) return TROUBLE[error.code];
+    return `${any ? 'Claude was cut off before the end of the sheet. Press “Keep going” below to carry on from here.' : error && error.code==='upstream_error' ? 'Claude was cut off before it could test any folds. Please try again.' : 'Claude couldn’t read the sheet.'} (Reason: ${code}, after ${time}.)`;
+  }
   async function read(earlier){
     if(stopper || !sheet || !sample) return;
     stopper = new AbortController(); buttons();
     const began = Date.now();
     let tries = 0, latest = null;
     const clock = setInterval(tell, 1000);
+    const clockText = () => { const s = Math.floor((Date.now()-began)/1000); return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`; };
+    const report = error => FoldStore.report({ code:String((error && error.code)||'page_error'), message:String((error && error.message)||'').slice(0,500), time:clockText(), tries, lines:latest ? latest.lines : 0, correcting:!!earlier });
     function tell(){
-      const s = Math.floor((Date.now()-began)/1000), time = `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
+      const time = clockText();
       say(!tries ? `Claude is studying the sheet… ${time}` : `Try ${tries}: ${latest.lines} of ${latest.list.length} steps fold. Claude is checking them against the sheet… ${time}`);
     }
     tell(); $('approve').hidden = true;
     try {
       await FoldStore.ready;
       const result = await SheetReader.read(sample, { sheet, earlier, signal:stopper.signal, onTry:attempt => { tries++; latest = attempt; show(attempt.steps, ''); tell(); } });
-      clearInterval(clock); finish(result);
-      if(result.failure && result.failure.code!=='cancelled') say(`${$('status').textContent} ${TROUBLE[result.failure.code] || 'Claude was interrupted, so this may be unfinished.'}`, true);
+      clearInterval(clock); finish({ ...result, unfinished:!!result.failure });
+      if(result.failure && result.failure.code!=='cancelled'){ say(`${$('status').textContent} ${trouble(result.failure, clockText(), true)}`, true); report(result.failure); }
       $('note').value = '';
     } catch(error){
       clearInterval(clock);
       if(model){ show(model.steps, model.title); askRight(); }
       if(error && error.code==='cancelled') say('Stopped.');
-      else { say((error && TROUBLE[error.code]) || 'Something went wrong while reading. Please try again.', true); console.error(error); }
+      else { say(trouble(error, clockText(), false), true); report(error); console.error(error); }
     }
     stopper = null; buttons();
   }
@@ -154,7 +163,7 @@
   $('fixBtn').addEventListener('click', async () => {
     if(!model || stopper) return;
     const pictures = await new Promise(done => viewer.pictures().toBlob(done, 'image/png'));
-    read({ list:model.list, pictures, note:$('note').value });
+    read({ list:model.list, pictures, note:$('note').value, unfinished:model.unfinished });
     $('status').scrollIntoView({ block:'center', behavior:'smooth' });
   });
 
@@ -170,7 +179,7 @@
       showSheet(old.picture);
       const bits = atob(old.picture.split(',')[1]);
       sheet = new Blob([Uint8Array.from(bits, c => c.charCodeAt(0))], { type:'image/jpeg' });
-      finish({ title:String(old.title||''), note:String(old.note||''), list:old.list, lines:again.lines, steps:again.steps, problem:again.problem });
+      finish({ title:String(old.title||''), note:String(old.note||''), list:old.list, unfinished:!!old.unfinished, lines:again.lines, steps:again.steps, problem:again.problem });
       buttons();
     } catch(error){}
   })();

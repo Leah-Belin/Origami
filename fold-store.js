@@ -52,10 +52,15 @@ const FoldStore = (() => {
     const saved = await within(db.collection('models').orderBy('saved','desc').limit(40).get(), 10000);
     return saved.docs.flatMap(doc => { try { const d = doc.data(); return [{ title:String(d.title), steps:JSON.parse(d.folds) }]; } catch(error){ return []; } });
   }
+  // What went wrong with the latest reading, so it can be looked into. Holds the
+  // reason and the timing only, nothing from the sheet.
+  async function report(trouble){
+    if(db && canSave) await db.doc('trouble/latest').set({ ...trouble, when:new Date().toISOString() }).catch(() => {});
+  }
   const why = error => error instanceof Error ? error.message : ({
     nowhere:'Saving only works when Fold Along is opened from Claude.', slow:'That’s taking too long. Try again in a moment.',
     invalid_argument:'Only the owner and editors of this page can add to it.', quota_exceeded:'The storage for this page is full.',
   })[error && error.code] || 'That couldn’t be saved. Try again in a moment.';
 
-  return { ready, savePattern, removePattern, saveModel, models, why, get canSave(){ return canSave; }, get failed(){ return failed; } };
+  return { ready, savePattern, removePattern, saveModel, models, report, why, get canSave(){ return canSave; }, get failed(){ return failed; } };
 })();
