@@ -2,6 +2,7 @@
 // `from` onto `to`"; the crease, the layers that move and their order follow
 // from that. The sheet is 100 wide with its center at (0, 0).
 const CRANE = (() => {
+  const PUFF = typeof CRANE_PUFF !== 'undefined' ? CRANE_PUFF : null; // the last step's shape, from crane-puff.js
   const side = 25*Math.SQRT2, corner = 50*(Math.SQRT2-1), tip = -50*Math.SQRT2;
   const kite = [[[-side,-side],[0,50+tip]], [[side,-side],[0,50+tip]]];
   const narrow = s => [[[s*corner,-corner], [0, tip+Math.hypot(corner, corner+tip)]]];
@@ -37,6 +38,7 @@ const CRANE = (() => {
     { move:'pull', points:[{ corner:'BR', fold:LEG_UP, to:-38 }, { corner:'TL', fold:LEG_UP, to:42 }], label:'Pull out neck and tail', text:'Pull the neck out to one side and the tail out to the other.' },
     { move:'tuck', corner:'BR', fold:LEG_UP, size:15, from:-38, to:-118, label:'Make the head', text:'Push the tip of the neck down inside itself to make the head.' },
     { move:'fold', bring:[[[0,29.2],[0,-35.6]], [[0,29.2],[0,-35.6]]], behind:[false,true], angle:82, turn:-50, label:'Open the wings', text:'Fold the wings down and out to the sides.' },
+    { move:'bend', shape:PUFF, closest:0.95, label:'Puff out the body', text:'Hold both wings close to the body and gently pull them apart. The body opens up and gets round.' },
   ];
 })();
 if(typeof module !== 'undefined') module.exports = CRANE;

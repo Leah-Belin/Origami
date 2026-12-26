@@ -14,6 +14,7 @@ function showModel(steps, finished){
     squareBase: { button:'Collapse →',   badge:'Collapse',  style:'collapse', caption:'several creases fold at the same time', slow:true },
     liftPoint:  { button:'Lift →',       badge:'Lift',      style:'collapse', caption:'the sides fold in as the point goes up', slow:true },
     pull:       { button:'Pull →',       badge:'Pull',      style:'collapse', caption:'the fold rolls through the paper', slow:true },
+    bend:       { button:'Pull →',       badge:'Pull',      style:'collapse', caption:'the paper curves, so the body fills out', slow:true },
     tuck:       { button:'Push in →',    badge:'Push in',   style:'collapse', caption:'the tip folds inside itself', slow:true },
   };
 
@@ -30,7 +31,7 @@ function showModel(steps, finished){
   [[100,150,100,0.7],[-100,-50,-100,0.35]].forEach(([x,y,z,power]) => { const light = new THREE.DirectionalLight(0xffffff, power); light.position.set(x,y,z); scene.add(light); });
 
   const colors = { uFront:{ value:new THREE.Color(0.949,0.933,0.890) }, uBack:{ value:new THREE.Color() } };
-  const paper = new THREE.MeshStandardMaterial({ side:THREE.DoubleSide, roughness:0.85, metalness:0.05, flatShading:true, polygonOffset:true, polygonOffsetFactor:0, polygonOffsetUnits:4 });
+  const paper = new THREE.MeshStandardMaterial({ side:THREE.DoubleSide, roughness:0.85, metalness:0.05, polygonOffset:true, polygonOffsetFactor:0, polygonOffsetUnits:4 });
   // The paper is white on the side that starts face up, and colored on the other.
   paper.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, colors);
@@ -41,12 +42,12 @@ function showModel(steps, finished){
   const lines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color:0x20242A, transparent:true, opacity:0.32 }));
   mesh.frustumCulled = lines.frustumCulled = false;
   root.add(mesh, lines);
-  function fill(geometry, values){
-    let attribute = geometry.attributes.position;
+  function fill(geometry, values, name='position'){
+    let attribute = geometry.attributes[name];
     if(!attribute || attribute.array.length < values.length){
       geometry.dispose();
       attribute = new THREE.BufferAttribute(new Float32Array(Math.ceil(values.length*1.5/18)*18), 3);
-      geometry.setAttribute('position', attribute);
+      geometry.setAttribute(name, attribute);
     }
     attribute.array.set(values);
     attribute.needsUpdate = true;
@@ -55,10 +56,18 @@ function showModel(steps, finished){
 
   // Every piece, plus a sliver of paper around each fold that joins the layers.
   function draw(pieces, joints){
-    const tris = [], edges = [];
-    pieces.forEach(({poly,to}) => {
+    const tris = [], normals = [], edges = [];
+    const flat = (a,b,c) => { // one flat triangle
+      const u = b.map((v,i) => v-a[i]), w = c.map((v,i) => v-a[i]);
+      const n = [u[1]*w[2]-u[2]*w[1], u[2]*w[0]-u[0]*w[2], u[0]*w[1]-u[1]*w[0]], size = Math.hypot(...n);
+      if(size < 1e-9) return;
+      tris.push(...a, ...b, ...c);
+      for(let i=0;i<3;i++) normals.push(n[0]/size, n[1]/size, n[2]/size);
+    };
+    pieces.forEach(({poly,to,mesh}) => {
       const at = poly.map(to);
-      for(let i=1;i<at.length-1;i++) tris.push(...at[0], ...at[i], ...at[i+1]);
+      if(mesh) mesh.forEach(tri => tri.forEach(corner => { tris.push(...corner.at); normals.push(...corner.normal); }));
+      else for(let i=1;i<at.length-1;i++) flat(at[0], at[i], at[i+1]);
       at.forEach((p,i) => edges.push(...p, ...at[(i+1)%at.length]));
     });
     joints.forEach(({a,b,from,to}) => {
@@ -66,22 +75,22 @@ function showModel(steps, finished){
       const way = Folder.cross(Folder.sub(to,from), Folder.sub(middle,from)) > 0;
       const [s,e] = way ? [to,from] : [from,to];
       const [p,q,r,t] = [one.to(s), one.to(e), two.to(e), two.to(s)];
-      tris.push(...p,...q,...r, ...p,...r,...t);
+      flat(p,q,r); flat(p,r,t);
     });
-    fill(mesh.geometry, tris); fill(lines.geometry, edges);
+    fill(mesh.geometry, tris); fill(mesh.geometry, normals, 'normal'); fill(lines.geometry, edges);
   }
-  const middleOf = pieces => {
+  const middleOf = (pieces, closest=1.45) => {
     const low = [1e9,1e9], high = [-1e9,-1e9];
     pieces.forEach(({poly,to}) => poly.forEach(p => { const q = to(p); [0,1].forEach(i => { low[i]=Math.min(low[i],q[i]); high[i]=Math.max(high[i],q[i]); }); }));
     // Smaller models are shown closer up.
-    const zoom = Math.max(0.86, Math.min(1.45, 100/Math.max(high[0]-low[0], high[1]-low[1])));
+    const zoom = Math.max(0.86, Math.min(closest, 100/Math.max(high[0]-low[0], high[1]-low[1])));
     return [(low[0]+high[0])/2, (low[1]+high[1])/2, zoom];
   };
   // Where each step begins and ends: the middle of the model, its size on
   // screen, and which way it faces.
   let angle = 0, from = middleOf(start);
   plan.forEach(step => {
-    step.view = { from, to:middleOf(step.frame(1)), angle0:angle, angle1:angle+(step.turn||0)*Math.PI/180 };
+    step.view = { from, to:middleOf(step.frame(1), step.closest), angle0:angle, angle1:angle+(step.turn||0)*Math.PI/180 };
     from = step.view.to; angle = step.view.angle1;
   });
   let shown = null;
@@ -98,7 +107,7 @@ function showModel(steps, finished){
     shown = pieces;
     let stretch = 0;
     pieces.forEach(({poly,to}) => poly.forEach((a,i) => { const b = poly[(i+1)%poly.length], A = to(a), B = to(b); stretch = Math.max(stretch, Math.abs(Math.hypot(A[0]-B[0],A[1]-B[1],A[2]-B[2])-Math.hypot(a[0]-b[0],a[1]-b[1]))); }));
-    el.debugNote.innerHTML = `<b>Paper check:</b> biggest stretch right now is ${stretch.toFixed(3)} on a sheet 100 wide (it should stay at 0).`;
+    el.debugNote.innerHTML = `<b>Paper check:</b> biggest stretch right now is ${stretch.toFixed(3)} on a sheet 100 wide (${step && step.move==='bend' ? 'curved paper is worked out approximately, so it is close to 0' : 'it should stay at 0'}).`;
   }
 
   function resize(){

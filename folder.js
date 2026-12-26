@@ -397,8 +397,65 @@ const Folder = (() => {
     return { end: end.map(({key, ...piece}) => piece), frame };
   }
 
+  // Paper that curves. Flat folds can't describe it, so the shape comes from a
+  // file (made by tools/puff.js): a fine mesh of half the sheet and where its
+  // points are at several moments. The other half mirrors it.
+  function bend(pieces, { shape }){
+    const { points, parts, moments } = shape, count = points.length, last = moments.length-1;
+    const sheet = [...points, ...points.map(([x,y]) => [-y,-x])];
+    const all = [...parts, ...parts.map(part => ({ up:-part.up, height:-part.height, tris:part.tris.map(([a,b,c]) => [a+count,c+count,b+count]) }))];
+    const patches = all.map(({ tris, up, height }) => ({ tris, up, height, poly:outline(tris).map(i => sheet[i]), ids:[...new Set(tris.flat())], spots:new WeakMap() }));
+    // Smooth movement through the known moments.
+    const place = (i, p) => {
+      const own = i%count, t = p*last, k = Math.min(last-1, Math.floor(t)), u = t-k;
+      const out = [0,1,2].map(c => {
+        const at = n => moments[n][own*3+c]/100, a = at(k), b = at(k+1);
+        const before = k>0 ? (b-at(k-1))/2 : b-a, after = k+2<=last ? (at(k+2)-a)/2 : b-a;
+        return a + u*(before + u*(3*(b-a)-2*before-after + u*(before+after-2*(b-a))));
+      });
+      if(i>=count) out[2] = -out[2];
+      return out;
+    };
+    // Where a point of the sheet lies in the mesh, remembered for next time.
+    const spot = (patch, q) => {
+      let best = patch.spots.get(q);
+      if(best) return best;
+      patch.tris.forEach(tri => {
+        const [a,b,c] = tri.map(i => sheet[i]), whole = cross(sub(b,a), sub(c,a));
+        const v = cross(sub(q,a), sub(c,a))/whole, w = cross(sub(b,a), sub(q,a))/whole, low = Math.min(v, w, 1-v-w);
+        if(!best || low > best.low) best = { tri, share:[1-v-w,v,w], low };
+      });
+      patch.spots.set(q, best);
+      return best;
+    };
+    const frame = p => {
+      const at = sheet.map((_,i) => place(i,p));
+      return patches.map(patch => {
+        const normal = {}, pos = {};
+        patch.ids.forEach(i => { normal[i] = [0,0,0]; });
+        patch.tris.forEach(([a,b,c]) => {
+          const n = v3.cross(v3.sub(at[b],at[a]), v3.sub(at[c],at[a]));
+          [a,b,c].forEach(i => { normal[i] = v3.add(normal[i], n); });
+        });
+        // Layers sit a paper's thickness apart, along the way the paper faces.
+        patch.ids.forEach(i => { normal[i] = v3.unit(normal[i]); pos[i] = v3.add(at[i], v3.mul(normal[i], patch.up*patch.height)); });
+        const to = q => { const { tri, share } = spot(patch,q); return [0,1,2].map(c => share[0]*pos[tri[0]][c]+share[1]*pos[tri[1]][c]+share[2]*pos[tri[2]][c]); };
+        return { poly:patch.poly, to, mesh:patch.tris.map(tri => tri.map(i => ({ at:pos[i], normal:normal[i] }))) };
+      });
+    };
+    return { end:pieces, frame };
+  }
+  // The points around the edge of a patch of triangles, in order.
+  function outline(tris){
+    const next = new Map(), inner = new Set(tris.flatMap(([a,b,c]) => [a+','+b, b+','+c, c+','+a]));
+    tris.forEach(([a,b,c]) => [[a,b],[b,c],[c,a]].forEach(([m,n]) => { if(!inner.has(n+','+m)) next.set(m,n); }));
+    const ring = [next.keys().next().value];
+    while(next.get(ring[ring.length-1]) !== ring[0]) ring.push(next.get(ring[ring.length-1]));
+    return ring;
+  }
+
   const MOVES = {
-    fold, turnOver, squareBase,
+    fold, turnOver, squareBase, bend,
     liftPoint: (pieces, step) => liftPoint(pieces, step),
     pull: (pieces, step) => pull(pieces, step.points),
     tuck,
