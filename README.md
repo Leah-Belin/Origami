@@ -2,20 +2,28 @@
 
 An app that animates origami folding instructions step by step, in real 3D.
 
-The goal is to take a printed fold pattern and render its folds.
+It is for someone with paper in their hands. The goal is to take a fold sheet,
+and one day a crease pattern, and turn it into instructions you can fold along
+with.
 
-## Pages
+## The app
 
-- `index.html` — a traditional **crane**, 31 steps.
-- `lily.html` — a traditional **lily**, 59 steps.
-- `upload.html` — **your own sheet**: upload a picture of an instruction sheet,
-  Claude reads it, and the folds play in 3D.
-- `dictionary.html` — the **fold dictionary**: bases and other runs of folds
-  that many models share.
-- `library.html` — the **library**: every sheet that has been read, by name.
+Everything is one page, `index.html`, with four views:
 
-Open any of them in a browser, or serve the repo. There is no build step.
-Three.js is loaded from a CDN.
+- **The wall**: every model as a picture. It remembers how far you got.
+- **Folding**: the paper, one instruction, and Back, Show again and Next. Play
+  all goes through every fold, and the slider moves through them by hand.
+- **Add a sheet**: a photo of an instruction sheet becomes a new model. Claude
+  reads it, you say whether it folds like the sheet, and it stays on the wall.
+- **Folds it already knows**: bases and other runs of folds many models share.
+
+Open it in a browser, or serve the repo. There is no build step. Three.js is
+loaded from a CDN.
+
+- `app.js` runs the views; `style.css` is their look.
+- `stage.js` is the 3D table: light, paper colors, turning, and the pictures.
+- `viewer.js` draws any list of folds on it, and `lily.js` draws the lily. Both
+  give `app.js` the same few things, mainly `plan` and `draw(step, progress)`.
 
 ## How the crane works
 
@@ -23,34 +31,31 @@ Three.js is loaded from a CDN.
   point", with the text shown for each step.
 - `folder.js` works out everything else: where the crease goes, which layers
   move, how the layers stack afterwards, and where the paper is at every moment.
-- `viewer.js` draws it and runs the buttons.
 - `crane-puff.js` is the shape of the last step, where the paper curves instead
   of folding flat. `node tools/puff.js` makes it (about a minute).
-- `style.css` is shared by both pages.
 
 Moves `folder.js` knows: `fold`, `unfold`, `turnOver`, `squareBase` (corners
 inside), `liftPoint` (petal fold), `pull` (swing a point out to the side),
 `tuck` (inside reverse fold) and `bend` (curved paper, from a prepared file). `fold`, `unfold` and `turnOver` work on any flat
 model. The others were written for the crane and have only been tested on it.
 
-A new model made of these moves is a new list and a small page. A model that
+A new model made of these moves is a new list, and an entry in `OWN` in `app.js`. A model that
 needs another kind of move needs that move added to `folder.js` first.
 
-The lily was built earlier, with its own code inside `lily.html`, and does not
-use `folder.js` yet. `PAPER_MODEL.md` has notes from that work.
+The lily was built earlier, with its own code in `lily.js`, and does not use
+`folder.js` yet. `PAPER_MODEL.md` has notes from that work.
 
 ## How reading a sheet works
 
 - `sheet-reader.js` sends the picture to Claude with a description of the moves
   above. Claude writes the list of folds and tests it in `folder.js`, which
   answers with where the paper ended up, or which fold can't be made.
-- `upload.js` runs the page. "Check and fix" sends the sheet again next to
-  pictures of the folded steps.
+- "Something's off" sends the sheet again next to pictures of the folded steps.
 
-The reading only works where the page can ask Claude, which is when it is
-published on claude.ai (it uses the viewer's own account). There, `upload.html`
-is the first page, with the `sample` capability and images turned on. Anywhere
-else the page says that Claude isn't available.
+The reading only works where the page can ask Claude, which is when it is an
+artifact on claude.ai with the `sample` capability and images turned on (it uses
+the viewer's own account). Anywhere else the page links to that copy. The
+browser keeps the latest sheet, so a reading can be fixed or finished later.
 
 Squash folds and reverse folds can't be shown yet. The reader
 marks those steps instead of guessing.
@@ -62,9 +67,9 @@ marks those steps instead of guessing.
 - An entry for a flap is placed by where its first fold goes from and to. It is
   turned, mirrored and resized to fit, and only used if every fold would move
   paper of the same shape as in the original.
-- "This is right" on the sheet page saves the model's folds and looks for runs
-  that repeat, or that match a saved model. `suggest` does this by comparing
-  shapes, without Claude. The person names the ones worth keeping.
+- "Folds it already knows" also looks for runs that repeat within checked models
+  or between them. `suggest` does this by comparing shapes, without Claude. The
+  person names the ones worth keeping.
 - `fold-store.js` keeps added patterns and saved models with the page on
   claude.ai (the `db` capability). Only the owner and editors can add.
 
@@ -82,7 +87,7 @@ Afterwards the model can be turned, but not folded. Saved models with a
 ## The library
 
 - A reading is kept by itself in the page's own storage, marked as not checked,
-  and as not finished if it stopped before the last picture. "This is right" marks it as checked. A later unchecked reading never
+  and as not finished if it stopped before the last picture. "Yes, keep it" marks it as checked. A later unchecked reading never
   replaces a checked one. One that got stuck isn't kept.
 - `models/<id>` is the short entry for the list and `folds/<id>` holds the folds,
   written out in full, so changing the dictionary never changes a saved model.
@@ -100,4 +105,7 @@ Afterwards the model can be turned, but not folded. Saved models with a
 - [ ] Compare a small and a large model on the same sheet, to make reading cheaper
 - [x] Library of finished models
 - [x] Blow air into a finished model
+- [x] One simple app: the wall, the folding screen and adding a sheet
 - [ ] More moves for uploaded sheets: squash fold, reverse fold
+- [ ] Read a crease pattern, not only a step-by-step sheet
+- [ ] Share it with other people, and later an app store

@@ -2,67 +2,95 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Fold Along — Crane</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fold Along</title>
+<meta name="claude:search" content="Fold Along: pick an origami model from a wall of pictures and fold it one step at a time, with paper that folds in 3D. Add a photo of an instruction sheet and Claude reads the diagrams and turns it into a new model. An origami folding guide and diagram reader.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<div class="site-bar">
-  <div class="site-bar-inner">
-    <span class="site-title">Fold Along</span>
-    <nav class="site-nav">
-      <a href="index.html" class="current" aria-current="page">Crane</a>
-      <a href="lily.html">Lily</a>
-      <a href="upload.html">Your sheet</a>
-      <a href="library.html">Library</a>
-      <a href="dictionary.html">Dictionary</a>
-    </nav>
-  </div>
-</div>
-
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-
-<div class="wrap">
+<section id="home">
   <header>
-    <h1>Crane</h1>
+    <h1>What shall we fold?</h1>
+    <input id="search" type="search" placeholder="Find a model" aria-label="Find a model" autocomplete="off" hidden>
   </header>
-  <p class="progress-note">A traditional crane from one square of paper. Step through the folds, or play them all.</p>
+  <div class="wall" id="wall"></div>
+  <footer><p id="wallNote" role="status" hidden></p><a href="#folds">Folds it already knows</a></footer>
+</section>
 
-  <main>
-    <div class="board">
-      <div class="stage-card">
-        <div class="stage-outer" id="stage" tabindex="0" role="application" aria-label="3D model of the crane being folded, draggable to rotate — use arrow keys when focused to rotate.">
-          <div class="drag-hint" id="dragHint" aria-hidden="true">↻ Drag to rotate</div>
-        </div>
-        <p class="stage-caption" id="stageCaption">square sheet, flat</p>
-      </div>
-      <div class="panel">
-        <div class="panel-top">
-          <span class="step-count" id="stepCount">Step 1</span>
-          <span class="badge valley" id="badge">Fold</span>
-        </div>
-        <p class="instruction" id="instruction" aria-live="polite" aria-atomic="true"></p>
-        <div class="controls">
-          <button id="foldBtn" class="primary">Fold →</button>
-          <button id="playBtn">▶ Play all</button>
-        </div>
-        <p class="swatch-label">Jump to a step</p>
-        <div class="steps-nav" id="stepsNav"></div>
-        <p class="swatch-label">Paper color</p>
-        <div class="swatches" id="swatches"></div>
-        <p class="debug-note" id="debugNote"></p>
+<section id="fold" hidden>
+  <div class="table">
+    <div class="top">
+      <button class="round" id="leave">← <span id="leaveName">All models</span></button>
+      <div class="tools">
+        <button class="round" id="sheetBtn" aria-pressed="false" hidden>Sheet</button>
+        <div class="menu"><button class="round paper" id="paperBtn" aria-expanded="false"><i></i>Paper</button><div class="pop swatches" id="swatches" hidden></div></div>
+        <div class="menu" id="more" hidden><button class="round" id="moreBtn" aria-expanded="false">More</button>
+          <div class="pop" id="morePop" hidden>
+            <label id="nameRow">Name<input id="modelName" maxlength="60" autocomplete="off"></label>
+            <button id="renameBtn">Save name</button>
+            <button id="mendBtn">Fix or finish it</button>
+            <button id="removeBtn">Remove</button>
+          </div></div>
       </div>
     </div>
-  </main>
-</div>
+    <div id="stage" tabindex="0" role="application" aria-label="The paper in 3D. Drag, or use the arrow keys, to turn it."></div>
+    <img id="sheetPic" alt="Your instruction sheet" hidden>
+  </div>
+  <div class="card">
+    <h2 id="words" aria-live="polite"></h2>
+    <p id="aside" hidden></p>
+    <div class="track"><button id="play">▶ Play all</button><input id="slide" type="range" min="0" step="0.01" aria-label="Slide back and forth through the folds"><span id="count"></span></div>
+    <div class="go" id="go"><button id="back">Back</button><button id="again">Show again</button><button id="next" class="main">Next</button></div>
+    <div id="ask" hidden>
+      <p id="question"></p>
+      <div class="go two"><button id="askNo"></button><button id="askYes" class="main"></button></div>
+    </div>
+    <div id="off" hidden>
+      <label>What’s off?<textarea id="note" placeholder="At step 6 only the front flap should fold"></textarea></label>
+      <p>Leave it empty and every step gets compared with your sheet. This uses a little of your Claude allowance.</p>
+      <div class="go two"><button id="offNo">Never mind</button><button id="offYes" class="main">Fix it</button></div>
+    </div>
+  </div>
+</section>
 
+<section id="sheet" hidden>
+  <a class="round" href="#">← All models</a>
+  <div>
+    <svg id="sheetArt" viewBox="0 0 300 220" aria-hidden="true"><path fill="#fff" d="M50 10h165l35 35v165H50z"/><path fill="#c9cde6" d="M215 10v35h35z"/><path fill="#e0452c" d="M80 45h45v45z"/><path fill="#f7c93b" d="M150 90l25-45 25 45z"/><path fill="#3f86cf" d="M80 180l22-55 23 55z"/><path fill="#f08fae" d="M150 152l25-27 25 27-25 28z"/><path d="M88 108h30m-8-6 8 6-8 6M160 108h30m-8-6 8 6-8 6" fill="none" stroke="#1b2040" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <img id="photo" alt="Your instruction sheet" hidden>
+    <h1 id="sheetTitle"></h1>
+    <p id="sheetText" role="status"></p>
+    <div class="bar" id="busy" hidden><i></i></div>
+    <button class="big" id="readBtn" hidden>Read it</button>
+    <label class="big" id="fileLabel"><span id="fileText">Take or choose a photo</span><input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+    <button class="big two" id="stopBtn" hidden>Stop</button>
+  </div>
+</section>
+
+<section id="folds" hidden>
+  <a class="round" href="#">← All models</a>
+  <h1>Folds it already knows</h1>
+  <p>Many models share these. When one is on your sheet, it doesn’t have to be worked out again, so reading is quicker and uses less.</p>
+  <div class="known" id="known"></div>
+  <div id="found"></div>
+</section>
+<p class="say" id="say" role="status" hidden></p>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="folder.js"></script>
+<script src="blow.js"></script>
+<script src="stage.js"></script>
+<script src="viewer.js"></script>
+<script src="lily.js"></script>
 <script src="crane-puff.js"></script>
 <script src="crane.js"></script>
-<script src="viewer.js"></script>
-<script>
-  showModel(CRANE, { done:'You’ve folded a crane.', caption:'finished crane' });
-</script>
+<script src="fold-dictionary.js"></script>
+<script src="fold-store.js"></script>
+<script src="sheet-reader.js"></script>
+<script src="app.js"></script>
+<!-- Keeps what was typed when a new version of the page is published. -->
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
 </body>
 </html>

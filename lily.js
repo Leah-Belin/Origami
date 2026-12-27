@@ -1,66 +1,6 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Fold Along — Lily</title>
-<link rel="stylesheet" href="style.css">
-</head>
-<body>
-
-<div class="site-bar">
-  <div class="site-bar-inner">
-    <span class="site-title">Fold Along</span>
-    <nav class="site-nav">
-      <a href="index.html">Crane</a>
-      <a href="lily.html" class="current" aria-current="page">Lily</a>
-      <a href="upload.html">Your sheet</a>
-      <a href="library.html">Library</a>
-      <a href="dictionary.html">Dictionary</a>
-    </nav>
-  </div>
-</div>
-
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-
-<div class="wrap">
-  <header>
-    <h1>Lily</h1>
-  </header>
-  <p class="progress-note">A traditional lily from one square of paper. Step through the folds, or play them all.</p>
-
-  <main>
-    <div class="board">
-      <div class="stage-card">
-        <div class="stage-outer" id="stage" tabindex="0" role="application" aria-label="3D model of the lily being folded, draggable to rotate — use arrow keys when focused to rotate.">
-          <div class="drag-hint" id="dragHint" aria-hidden="true">↻ Drag to rotate</div>
-        </div>
-        <p class="stage-caption" id="stageCaption">square sheet, flat</p>
-      </div>
-      <div class="panel">
-        <div class="panel-top">
-          <span class="step-count" id="stepCount">Step 1 of 11</span>
-          <span class="badge valley" id="badge">Fold</span>
-        </div>
-        <p class="instruction" id="instruction" aria-live="polite" aria-atomic="true"></p>
-        <div class="controls">
-          <button id="foldBtn" class="primary">Fold →</button>
-          <button id="playBtn">▶ Play all</button>
-        </div>
-        <p class="swatch-label">Jump to a step</p>
-        <div class="steps-nav" id="stepsNav"></div>
-        <p class="swatch-label">Paper color</p>
-        <div class="swatches" id="swatches"></div>
-        <p class="debug-note" id="debugNote"></p>
-      </div>
-    </div>
-  </main>
-</div>
-
-<script>
-(function(){
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
+// The lily. Its folds are worked out here rather than by folder.js, because they
+// need squash folds. It gives app.js the same things as the paper in viewer.js.
+function Lily(stage){
   // ==========================================================================
   // Geometry-only vector helpers (plain {x,y,z} objects, not THREE.Vector3).
   // The solver below works entirely in plain objects so it matches, term for
@@ -892,18 +832,18 @@
   // told to move directly (the point exactly on the axis perpendicular to
   // the crease) — the rest of that step's moving points are discovered.
   const STEPS = [
-    { type:'fold', crease:['W','E'], moving:['N','A','B'], drive:'N', label:'Fold top down', instruction:'Fold the top down to the bottom, creating a horizontal center crease.' },
+    { type:'fold', crease:['W','E'], moving:['N','A','B'], drive:'N', label:'Fold top down', instruction:'Start with the white side up. Fold the top edge down to the bottom edge.' },
     { type:'unfold', label:'Unfold', instruction:'Unfold.' },
-    { type:'fold', crease:['N','S'], moving:['E','B','C'], drive:'E', label:'Fold right side', instruction:'Fold the right side to the left side, creating a vertical center crease.' },
+    { type:'fold', crease:['N','S'], moving:['E','B','C'], drive:'E', label:'Fold right side', instruction:'Fold the right edge over to the left edge.' },
     { type:'unfold', label:'Unfold', instruction:'Unfold.' },
-    { type:'flip', from:FLAT, label:'Flip over', instruction:'Turn the paper over — this lets both diagonal creases fold the same easy way as the last two.' },
-    { type:'fold', crease:['A','C'], moving:['B','N','E'], ref:FLIPPED_FLAT, drive:'B', label:'Fold top-left', instruction:'Fold the top-left corner to the bottom-right corner, creating a diagonal crease.' },
+    { type:'flip', from:FLAT, label:'Flip over', instruction:'Turn the paper over.' },
+    { type:'fold', crease:['A','C'], moving:['B','N','E'], ref:FLIPPED_FLAT, drive:'B', label:'Fold top-left', instruction:'Fold the top left corner down to the bottom right corner.' },
     { type:'unfold', label:'Unfold', instruction:'Unfold.' },
-    { type:'fold', crease:['B','D'], moving:['A','N','W'], ref:FLIPPED_FLAT, drive:'A', label:'Fold top-right', instruction:'Fold the top-right corner to the bottom-left corner, creating the other diagonal crease.' },
-    { type:'unfold', label:'Unfold', instruction:'Unfold. All 4 creases exist now — this is the hard part next.' },
-    { type:'flip', from:FLIPPED_FLAT, label:'Flip back', instruction:'Turn the paper back over, the same way as before — it needs to be back in its starting orientation for the collapse.' },
-    { type:'collapse', label:'Collapse base', instruction:'Now the 4 creases collapse the other way from the waterbomb base — the 4 edge midpoints meet at one point above center, while the 4 corners spread apart as the rim. This time, only the 4 edge-midpoints are told where to go; Ctr and the 4 corners are found by the solver.' },
-    { type:'press', needsRef:true, label:'Press flat', instruction:'Push the top-right corner down onto the bottom-right corner, and the top-left corner down onto the bottom-left corner — the whole model presses flat. Nobody is told where to go except that those 2 pairs must meet; every point\'s actual position, including the corners doing the meeting, is found by the solver.' },
+    { type:'fold', crease:['B','D'], moving:['A','N','W'], ref:FLIPPED_FLAT, drive:'A', label:'Fold top-right', instruction:'Fold the top right corner down to the bottom left corner.' },
+    { type:'unfold', label:'Unfold', instruction:'Unfold. Now you have all four creases.' },
+    { type:'flip', from:FLIPPED_FLAT, label:'Flip back', instruction:'Turn the paper back over.' },
+    { type:'collapse', label:'Collapse base', instruction:'Bring the middles of all four edges together. The four corners stick out like a star.' },
+    { type:'press', needsRef:true, label:'Press flat', instruction:'Fold the top two corners down onto the bottom two, and press the model flat.' },
     { type:'fold', bring:['Ctr','D'], needsRef:true, label:'Crease front left', instruction:'Fold the front-left flap’s slanted outer edge over to the center line. The crease starts at the closed point and splits that angle in half; the tip lands on the center line, past the edge of the paper.' },
     { type:'unfold', label:'Unfold', instruction:'Unfold. The crease stays.' },
     { type:'fold', bring:['Ctr','C'], needsRef:true, label:'Crease front right', instruction:'Same fold on the front-right flap: slanted outer edge over to the center line.' },
@@ -969,25 +909,10 @@
   const LILY_START = STEPS.findIndex(s=>s.lily);
 
   // ==========================================================================
-  // Three.js scene — identical to the formula-based page.
+  // Drawing
   // ==========================================================================
-  const stageEl = document.getElementById('stage');
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(46, 1, 50, 500);
-  camera.position.set(100, 55, 115);
-  camera.lookAt(0, 0, 0);
-
-  const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
-  stageEl.appendChild(renderer.domElement);
-
-  const group = new THREE.Group();
-  scene.add(group);
-
-  scene.add(new THREE.AmbientLight(0xffffff, 0.7));
-  const dir1 = new THREE.DirectionalLight(0xffffff, 0.7); dir1.position.set(100,150,100); scene.add(dir1);
-  const dir2 = new THREE.DirectionalLight(0xffffff, 0.35); dir2.position.set(-100,-50,-100); scene.add(dir2);
-
-  const RED = [0.757,0.267,0.176], WHITE = [0.949,0.933,0.890];
+  const root = new THREE.Group();
+  stage.group.add(root);
   // Every line that can be drawn. `key` names the crease it belongs to, and it
   // only shows once that crease has been folded; raw edges have no key.
   const LINES = [];
@@ -1013,26 +938,14 @@
   const positions = new Float32Array(Math.max(PANELS.length, LILY_PANELS.length) * 3 * 3);
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
 
-  const colorUniforms = { uFront: { value: new THREE.Color(...WHITE) }, uBack: { value: new THREE.Color(...RED) } };
-  const paperMat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness:0.85, metalness:0.05, flatShading:true });
-  paperMat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, colorUniforms);
-    shader.fragmentShader = 'uniform vec3 uFront;\nuniform vec3 uBack;\n' + shader.fragmentShader.replace(
-      '#include <color_fragment>',
-      `#include <color_fragment>
-      diffuseColor.rgb = gl_FrontFacing ? uFront : uBack;`
-    );
-  };
-  const paperMesh = new THREE.Mesh(geometry, paperMat);
-  group.add(paperMesh);
-
+  root.add(new THREE.Mesh(geometry, stage.paper({ flatShading:true })));
   const linePositions = new Float32Array(Math.max(LINES.length, LILY_LINES.length) * 6);
   const lineGeo = new THREE.BufferGeometry();
   lineGeo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
   const lineMat = new THREE.LineBasicMaterial({ color: 0x20242A, transparent:true, opacity:0.4 });
   const lines = new THREE.LineSegments(lineGeo, lineMat);
-  group.add(lines);
-
+  root.add(lines);
+  lines.frustumCulled = root.children[0].frustumCulled = false;
 
   // `lift` is display-only: a folded flap can land exactly coplanar with
   // the static half underneath it (the physics is correct — the paper
@@ -1196,160 +1109,6 @@
     return null;
   }
 
-  let stepIndex = 0, animating = false, playing = false;
-  applyFrame(FLAT);
-
-  function resize(){
-    const w = stageEl.clientWidth, h = stageEl.clientHeight;
-    if(!w || !h) return;
-    renderer.setSize(w, h, false);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
-    camera.aspect = w/h;
-    camera.updateProjectionMatrix();
-  }
-  new ResizeObserver(resize).observe(stageEl);
-  resize();
-
-  // ---- Drag-to-rotate: identical camera-relative quaternion approach as
-  // the formula-based page (see its own comments for why).
-  const DRAG_THRESHOLD = 4;
-  const TILT_LIMIT = Math.PI/2 - 0.08;
-  camera.updateMatrixWorld(true);
-  const CAM_RIGHT = new THREE.Vector3();
-  camera.matrixWorld.extractBasis(CAM_RIGHT, new THREE.Vector3(), new THREE.Vector3());
-  const WORLD_UP = new THREE.Vector3(0, 1, 0);
-  const PITCH_OTHER = new THREE.Vector3().crossVectors(CAM_RIGHT, WORLD_UP);
-  const LOCAL_UP = new THREE.Vector3(0, 1, 0);
-  const _tmpUp = new THREE.Vector3();
-  const _tmpQuat = new THREE.Quaternion();
-  function currentPitch(){
-    _tmpUp.copy(LOCAL_UP).applyQuaternion(group.quaternion);
-    return Math.atan2(_tmpUp.dot(PITCH_OTHER), _tmpUp.dot(WORLD_UP));
-  }
-  function orbit(yawDelta, pitchDelta){
-    if(yawDelta) group.quaternion.premultiply(_tmpQuat.setFromAxisAngle(WORLD_UP, yawDelta));
-    if(pitchDelta){
-      const clamped = Math.max(-TILT_LIMIT, Math.min(TILT_LIMIT, currentPitch() + pitchDelta));
-      const allowed = clamped - currentPitch();
-      if(allowed) group.quaternion.premultiply(_tmpQuat.setFromAxisAngle(CAM_RIGHT, allowed));
-    }
-  }
-
-  let userRotating = false, pointerActive = false, dragging = false;
-  let downX = 0, downY = 0, lastX = 0, lastY = 0;
-  const dragHintEl = document.getElementById('dragHint');
-  function hideDragHint(){ dragHintEl.classList.add('is-hidden'); }
-
-  stageEl.addEventListener('pointerdown', (e)=>{
-    pointerActive = true; dragging = false;
-    downX = lastX = e.clientX; downY = lastY = e.clientY;
-    stageEl.setPointerCapture(e.pointerId);
-  });
-  stageEl.addEventListener('pointermove', (e)=>{
-    if(!pointerActive) return;
-    if(!dragging){
-      const totalDx = e.clientX - downX, totalDy = e.clientY - downY;
-      if(Math.hypot(totalDx, totalDy) < DRAG_THRESHOLD) return;
-      dragging = true; userRotating = true;
-      stageEl.classList.add('grabbing'); hideDragHint();
-      lastX = e.clientX; lastY = e.clientY;
-      return;
-    }
-    const dx = e.clientX - lastX, dy = e.clientY - lastY;
-    lastX = e.clientX; lastY = e.clientY;
-    orbit(dx * 0.008, dy * 0.008);
-  });
-  function endDrag(){ pointerActive = false; dragging = false; stageEl.classList.remove('grabbing'); }
-  stageEl.addEventListener('pointerup', endDrag);
-  stageEl.addEventListener('pointercancel', endDrag);
-  stageEl.addEventListener('pointerleave', endDrag);
-
-  const KEY_ROTATE_STEP = 0.12;
-  stageEl.addEventListener('keydown', (e)=>{
-    let yawStep = 0, pitchStep = 0;
-    if(e.key==='ArrowLeft') yawStep = -KEY_ROTATE_STEP;
-    else if(e.key==='ArrowRight') yawStep = KEY_ROTATE_STEP;
-    else if(e.key==='ArrowUp') pitchStep = -KEY_ROTATE_STEP;
-    else if(e.key==='ArrowDown') pitchStep = KEY_ROTATE_STEP;
-    else return;
-    e.preventDefault();
-    if(!userRotating){ userRotating = true; hideDragHint(); }
-    orbit(yawStep, pitchStep);
-  });
-
-  function renderLoop(){
-    renderer.render(scene, camera);
-    requestAnimationFrame(renderLoop);
-  }
-  renderLoop();
-
-  // ---- Paper color ----
-  const PAPER_COLORS = [
-    { name:'Red',    hex:'#C1442D' }, { name:'Orange', hex:'#D97A34' },
-    { name:'Yellow', hex:'#D9B23C' }, { name:'Green',  hex:'#4C8C6B' },
-    { name:'Blue',   hex:'#3B6FA0' }, { name:'Purple', hex:'#7A5A9E' },
-    { name:'Pink',   hex:'#C97B94' }, { name:'Black',  hex:'#2B2E33' },
-  ];
-  const swatchesEl = document.getElementById('swatches');
-  function setPaperColor(hex, save){
-    colorUniforms.uBack.value.set(hex);
-    swatchesEl.querySelectorAll('.swatch').forEach(b=>{
-      b.classList.toggle('active', b.dataset.hex.toLowerCase()===hex.toLowerCase());
-    });
-    if(save){ try{ localStorage.setItem('foldalong-paper-color', hex); }catch(e){} }
-  }
-  swatchesEl.innerHTML = PAPER_COLORS.map(c=>
-    `<button class="swatch" style="background:${c.hex}" data-hex="${c.hex}" aria-label="${c.name}" title="${c.name}"></button>`
-  ).join('');
-  swatchesEl.querySelectorAll('.swatch').forEach(btn=>{
-    btn.addEventListener('click', ()=> setPaperColor(btn.dataset.hex, true));
-  });
-  let savedColor = null;
-  try{ savedColor = localStorage.getItem('foldalong-paper-color'); }catch(e){}
-  setPaperColor(savedColor || PAPER_COLORS[0].hex, false);
-
-  // ==========================================================================
-  // Playback: the persistent solver state (`particles`) carries free points'
-  // positions across frames AND across steps — that's what "warm-starting"
-  // means here. It's reset to FLAT only on an explicit Replay.
-  // ==========================================================================
-  let particles = {}; ALL.forEach(n => particles[n] = {...FLAT[n]});
-
-  const el = {
-    stepCount: document.getElementById('stepCount'),
-    badge: document.getElementById('badge'),
-    instruction: document.getElementById('instruction'),
-    foldBtn: document.getElementById('foldBtn'),
-    playBtn: document.getElementById('playBtn'),
-    stepsNav: document.getElementById('stepsNav'),
-    stageCaption: document.getElementById('stageCaption'),
-    debugNote: document.getElementById('debugNote'),
-  };
-
-  function easeInOut(t){ return t<0.5 ? 2*t*t : 1-Math.pow(-2*t+2,2)/2; }
-
-  // Jump-to-step needs the FULL state at an arbitrary step boundary, which
-  // may be far from wherever `particles` currently sits — running the
-  // animation step-by-step from scratch (rather than one big solver jump)
-  // keeps every free point on the correct, continuously-tracked branch.
-  function settleUpToStep(n){
-    ALL.forEach(name => particles[name] = {...FLAT[name]});
-    lilyPose = null;
-    for(let i=0;i<n;i++){
-      const step = STEPS[i];
-      // A crease folded and already unfolded again leaves the shape as it was.
-      if(step.type==='unfold' || (!step.kite && i+1<n && STEPS[i+1].type==='unfold')) continue;
-      if(step.needsRef) captureStepRef(step, particles);
-      if(step.kite || step.lily){
-        // These are worked out directly, so the end pose needs no lead-up.
-        frameForStep(step, 1, particles);
-        if(i+1<n && STEPS[i+1].type==='unfold') frameForStep(step, 0, particles);
-        continue;
-      }
-      for(let f=1; f<=24; f++) frameForStep(step, f/24, particles);
-    }
-  }
-
   // 'press' re-derives each frame from this step's real starting pose (see
   // pbdFrameForStep), not an idealized constant — using one that doesn't
   // match can be a mirror image (same edge lengths, opposite chirality),
@@ -1363,162 +1122,50 @@
     step.settled = false;
   }
 
-  function animateStep(step, reverse, onDone){
-    const isSlow = step.type==='collapse' || step.type==='press' || step.type==='squash' || step.type==='petal' || step.type==='shape';
-    const duration = reducedMotion ? 1 : (isSlow ? 1800 : 900);
-    const start = performance.now();
-    function frame(now){
-      let t = Math.min(1, (now-start)/duration);
-      const te = easeInOut(t);
-      const p = reverse ? (1-te) : te;
-      frameForStep(step, p, particles);
-      applyFrame(particles, step.moving ? { points: new Set(step.moving), amount: p*0.3 } : null, step);
-      updateDebugNote();
-      if(t<1){ requestAnimationFrame(frame); return; }
-      onDone();
-    }
-    requestAnimationFrame(frame);
-  }
-
-  function updateDebugNote(){
-    let maxEdgeErr = 0;
-    if(lilyPose) LILY_EDGES.forEach(({half,a,b,len})=>{ maxEdgeErr = Math.max(maxEdgeErr, Math.abs(dist(lilyPose[half][a], lilyPose[half][b]) - len)); });
-    else RIGID_EDGES.forEach(([a,b,rest])=>{
-      maxEdgeErr = Math.max(maxEdgeErr, Math.abs(dist(particles[a], particles[b]) - rest));
-    });
-    el.debugNote.innerHTML = `<b>Solver check:</b> max edge-length drift this frame: ${maxEdgeErr.toExponential(2)} (paper should never stretch — this should stay tiny)`;
-  }
-
-  function setButtonDisabled(btn, off){ btn.setAttribute('aria-disabled', off ? 'true' : 'false'); }
-  function isDisabled(btn){ return btn.getAttribute('aria-disabled')==='true'; }
-  function setButtons(on){ setButtonDisabled(el.foldBtn, !on); setButtonDisabled(el.playBtn, !on); }
-
-  function updatePanel(){
-    const total = STEPS.length;
-    if(stepIndex>=total){
-      el.stepCount.textContent='Complete';
-      el.badge.textContent='Done'; el.badge.className='badge done';
-      el.instruction.textContent='You’ve folded a lily.';
-      el.foldBtn.textContent='Replay'; setButtonDisabled(el.foldBtn, false);
-      el.stageCaption.textContent='finished lily';
+  // ==========================================================================
+  // Showing any step, at any moment
+  // ==========================================================================
+  let stepIndex = 0;
+  const particles = {};
+  ALL.forEach(n => { particles[n] = {...FLAT[n]}; });
+  // The paper as every step finds it. The solver carries on from where the paper
+  // was, so these are worked out once, in order, and kept.
+  const found = [];
+  const keep = () => found.push({ points:Object.fromEntries(ALL.map(n => [n, {...particles[n]}])), pose:lilyPose });
+  const put = n => { ALL.forEach(name => { particles[name] = {...found[n].points[name]}; }); lilyPose = found[n].pose; };
+  keep();
+  STEPS.forEach((step,i) => {
+    if(step.type==='unfold'){ frameForStep(STEPS[i-1], 0, particles); if(!STEPS[i-1].kite) put(i-1); keep(); return; }
+    if(step.needsRef) captureStepRef(step, particles);
+    if(step.kite || step.lily) frameForStep(step, 1, particles);
+    else for(let f=1; f<=24; f++) frameForStep(step, f/24, particles);
+    keep();
+  });
+  let last = { n:-1, p:0 };
+  function draw(n, p){
+    if(n < 0) n = p = 0;
+    const back = STEPS[n].type==='unfold', step = back ? STEPS[n-1] : STEPS[n];
+    if(p >= 1){ // at rest
+      put(back ? n-1 : n); if(step.needsRef) captureStepRef(step, particles);
+      frameForStep(step, back ? 0 : 1, particles); // steps note where their layers ended up
+      stepIndex = n+1; put(n+1); last = { n:-1, p:0 };
+      applyFrame(particles, currentLift());
     } else {
-      const step = STEPS[stepIndex];
-      el.stepCount.textContent = `Step ${stepIndex+1} of ${total}`;
-      el.instruction.textContent = step.instruction;
-      el.foldBtn.textContent = step.type==='unfold' ? 'Unfold →' : step.type==='collapse' ? 'Collapse →' : step.type==='press' ? 'Press →' : step.type==='flip' ? 'Flip →' : step.type==='turn' ? 'Turn over →' : step.type==='squash' || step.type==='petal' ? 'Squash →' : step.type==='page' ? 'Turn page →' : step.type==='shape' ? 'Shape →' : 'Fold →';
-      setButtonDisabled(el.foldBtn, false);
-      if(step.type==='collapse'){
-        el.badge.textContent='3D collapse'; el.badge.className='badge collapse';
-        el.stageCaption.textContent='4 points driven, 5 points solved by the physics engine';
-      } else if(step.type==='press'){
-        el.badge.textContent='Press flat'; el.badge.className='badge collapse';
-        el.stageCaption.textContent='2 corner-pairs pulled together, everything else solved by the physics engine';
-      } else if(step.type==='unfold'){
-        el.badge.textContent='Unfold'; el.badge.className='badge done';
-        el.stageCaption.textContent='reversing the previous crease';
-      } else if(step.type==='flip'){
-        el.badge.textContent='Flip'; el.badge.className='badge done';
-        el.stageCaption.textContent='rigid 180° turn about the vertical crease';
-      } else if(step.type==='turn'){
-        el.badge.textContent='Turn over'; el.badge.className='badge done';
-        el.stageCaption.textContent='the whole model turns, nothing folds';
-      } else if(step.type==='page'){
-        el.badge.textContent='Turn page'; el.badge.className='badge done';
-        el.stageCaption.textContent='layers turn over the center line, uncovering the next flap';
-      } else if(step.type==='squash'){
-        el.badge.textContent='Squash'; el.badge.className='badge collapse';
-        el.stageCaption.textContent='the flap opens along its creases and flattens into a kite';
-      } else if(step.type==='petal'){
-        el.badge.textContent='Squash'; el.badge.className='badge collapse';
-        el.stageCaption.textContent='the tip goes up to the closed point and the sides fold in';
-      } else if(step.type==='shape'){
-        el.badge.textContent='Shape'; el.badge.className='badge collapse';
-        el.stageCaption.textContent = { fan:'the layers spread out around the stem', open:'every crease moves together, solved so the paper never stretches', curl:'the petals bend without stretching' }[step.lily];
-      } else if(step.lily){
-        el.badge.textContent='Fold'; el.badge.className='badge valley';
-        el.stageCaption.textContent='both corners to the center line';
-      } else if(step.kite){
-        el.badge.textContent='Fold'; el.badge.className='badge valley';
-        el.stageCaption.textContent = step.kite==='crease' ? 'both lower edges to the center line' : 'the tip folds back down';
-      } else if(step.bring){
-        el.badge.textContent='Fold'; el.badge.className='badge valley';
-        el.stageCaption.textContent='outer edge to center line — crease bisects the angle';
-      } else {
-        el.badge.textContent='Fold'; el.badge.className='badge valley';
-        el.stageCaption.textContent = `1 point driven (${step.drive}), ${step.moving.length-1} solved by trilateration`;
-      }
+      stepIndex = n;
+      // Going on from the last moment drawn, in small moves, keeps the solver on course.
+      if(last.n!==n || p < last.p){ put(back ? n-1 : n); if(step.needsRef) captureStepRef(step, particles); if(back) frameForStep(step, 1, particles); put(n); last = { n, p:0 }; }
+      for(let left = Math.ceil((p-last.p)*24), from = last.p, i = 1; i <= Math.max(1,left); i++){ const q = from+(p-from)*i/Math.max(1,left); frameForStep(step, back ? 1-q : q, particles); }
+      last = { n, p };
+      applyFrame(particles, step.moving ? { points:new Set(step.moving), amount:(back ? 1-p : p)*0.3 } : null, step);
     }
-    el.stepsNav.innerHTML = STEPS.map((s,i)=>{
-      const state = i<stepIndex ? ' done' : i===stepIndex ? ' current' : '';
-      return `<button type="button" class="step-chip${state}" data-step="${i}" aria-label="Jump to step ${i+1}: ${s.label}">${s.label}</button>`;
-    }).join('');
-    updateDebugNote();
+    stage.changed();
   }
-
-  function advance(){
-    return new Promise(resolve=>{
-      if(animating || stepIndex>=STEPS.length){ resolve(); return; }
-      animating = true; setButtons(false);
-      const step = STEPS[stepIndex];
-      const isUnfold = step.type==='unfold';
-      const foldStep = isUnfold ? STEPS[stepIndex-1] : step;
-      if(foldStep.needsRef && !isUnfold) captureStepRef(foldStep, particles);
-      animateStep(foldStep, isUnfold, ()=>{
-        stepIndex++; animating=false; setButtons(true); updatePanel(); resolve();
-      });
-    });
+  function stretch(){
+    let most = 0;
+    if(lilyPose) LILY_EDGES.forEach(({half,a,b,len}) => { most = Math.max(most, Math.abs(dist(lilyPose[half][a], lilyPose[half][b]) - len)); });
+    else RIGID_EDGES.forEach(([a,b,rest]) => { most = Math.max(most, Math.abs(dist(particles[a], particles[b]) - rest)); });
+    return most;
   }
-
-  function reset(){
-    stepIndex = 0; animating = false;
-    ALL.forEach(n => particles[n] = {...FLAT[n]});
-    lilyPose = null;
-    applyFrame(particles);
-    updatePanel();
-  }
-
-  function jumpToStep(n){
-    if(animating) return;
-    n = Math.max(0, Math.min(n, STEPS.length));
-    playing = false; el.playBtn.textContent = '▶ Play all';
-    stepIndex = n;
-    settleUpToStep(n);
-    applyFrame(particles, currentLift());
-    updatePanel();
-  }
-  el.stepsNav.addEventListener('click', (e)=>{
-    const btn = e.target.closest('.step-chip');
-    if(!btn) return;
-    jumpToStep(parseInt(btn.dataset.step, 10));
-  });
-
-  el.foldBtn.addEventListener('click', ()=>{
-    if(isDisabled(el.foldBtn)) return;
-    if(stepIndex>=STEPS.length){ reset(); return; }
-    advance();
-  });
-  el.playBtn.addEventListener('click', async ()=>{
-    if(isDisabled(el.playBtn)) return;
-    if(playing){ playing=false; el.playBtn.textContent='▶ Play all'; return; }
-    if(stepIndex>=STEPS.length){ reset(); await new Promise(r=>setTimeout(r,200)); }
-    playing = true; el.playBtn.textContent='❚❚ Pause';
-    while(playing && stepIndex<STEPS.length){
-      await advance();
-      if(!playing) break;
-      await new Promise(r=>setTimeout(r, reducedMotion?50:450));
-    }
-    playing=false; el.playBtn.textContent='▶ Play all';
-  });
-
-  window.__particles = particles;
-  Object.defineProperty(window, '__lily', { get:()=>lilyPose });
-  window.__COLLAPSED_REFERENCE = COLLAPSED_REFERENCE;
-  window.__group = group;
-  window.__renderNow = ()=>renderer.render(scene, camera);
-  window.__setUserRotating = (v)=>{ userRotating = v; };
-
-  updatePanel();
-})();
-</script>
-</body>
-</html>
+  const plan = STEPS.map(s => ({ label:s.label, text:s.instruction, move:s.type, length:/collapse|press|squash|petal|shape/.test(s.type) ? 2000 : 1200 }));
+  return { root, plan, draw, ready:() => true, hurry:() => Promise.resolve(), get stretch(){ return stretch(); } };
+}
