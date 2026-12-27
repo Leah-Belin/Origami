@@ -68,6 +68,17 @@ marks those steps instead of guessing.
 - `fold-store.js` keeps added patterns and saved models with the page on
   claude.ai (the `db` capability). Only the owner and editors can add.
 
+## Blowing air in
+
+`blow.js` finds the closed space between the layers, treats the paper around it
+as a skin that the other layers lie against, and fills it: the paper keeps its
+size, flat parts stay flat and creases turn. It knows nothing about any one
+model. A pointed end is creased across, as it would be in real paper. The end
+shape has no stretch; the moments on the way are approximate, because the paper
+curves. It takes a few seconds, so the viewer works on it in the background.
+Afterwards the model can be turned, but not folded. Saved models with a
+"can't be shown yet" step about blowing get the real one when opened.
+
 ## The library
 
 - A reading is kept by itself in the page's own storage, marked as not checked,

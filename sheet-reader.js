@@ -37,6 +37,7 @@ const SheetReader = (() => {
       return { move:'collapse', base:step.base, outside:step.outside };
     }
     if(kind==='lift') return { move:'liftPoint' };
+    if(kind==='blow') return { move:'blow' };
     if(kind==='skip') return { move:'skip' };
     throw new Error(`There is no move called "${words(step.do, 20)}"`);
   }
@@ -65,7 +66,7 @@ const SheetReader = (() => {
         steps.push({ ...move, label:words(step.label, 40) || words(step.do, 20), text:words(step.text, 300) || words(step.label, 40), figure, item:i });
       } catch(error){ problem = { step:i, message:error.message }; break; }
     }
-    return { steps, problem };
+    return { steps:Folder.withAir(steps), problem };
   }
 
   // ---- What the paper looks like, in numbers ----
@@ -90,6 +91,7 @@ const SheetReader = (() => {
       const mine = pieces.map((_,k) => k).filter(k => find(k)===f);
       return { top:Math.max(...mine), color:flipped(pieces[f].at) ? 'colored' : 'white', corners:hull(mine.flatMap(k => flat[k])).map(round) };
     }).sort((a,b) => b.top-a.top).slice(0,8).map(({ color, corners }) => ({ color, corners }));
+    if(pieces.full) return { full_of_air:'folded and blown up; it can be turned but not folded any more' };
     return { outline:hullOrder(corners).map(round), facing_you_front_first:faces };
   }
   const hullOrder = points => { if(!points.length) return points; const c = middle(points); return [...points].sort((a,b) => Math.atan2(a[1]-c[1],a[0]-c[0])-Math.atan2(b[1]-c[1],b[0]-c[0])); };
@@ -124,7 +126,8 @@ Each step is an object with "do", plus "label" (2 to 4 words), "text" (one or tw
 - {"do":"turn over"} flips the model left to right, like a page. {"do":"rotate","degrees":n} turns it clockwise on the table.
 - {"do":"collapse","base":"triangle","outside":"colored"} takes the open, flat sheet to the waterbomb base: a triangle with the closed point on top and 2 flaps on each side. "base":"square" gives the preliminary base: a square standing on its corner, closed point on top, all 4 corners of the sheet at the bottom. "outside" is the color you see afterwards. Use it also when the sheet collapses the paper in more than one picture.
 - {"do":"lift"} is the petal fold on the front of a square base: the front corner goes up to the top while the sides fold in. Crease the sides first, then unfold, then lift.
-- {"do":"skip"} is for a step the program has no move for: squash folds, reverse folds, blowing air in, curling, pulling paper out. Say in "text" what to do and that the app can't show it yet. If later steps depend on its shape, stop the list there.
+- {"do":"blow"} blows air into the closed space inside, as in a waterbomb or balloon. The program finds the space and the final shape. Sheets often show it as a small cloud with an arrow. Write any creasing the sheet shows just before it as folds and unfolds. After it the model can be turned but not folded.
+- {"do":"skip"} is for a step the program has no move for: squash folds, reverse folds, curling, pulling paper out. Say in "text" what to do and that the app can't show it yet. If later steps depend on its shape, stop the list there.
 
 PATTERNS
 These runs of folds are already worked out and checked. When the sheet shows one, use it as a single step instead of writing its folds: it is safer and shorter.

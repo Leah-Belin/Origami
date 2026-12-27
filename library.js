@@ -23,10 +23,11 @@
     try {
       const { steps, note } = await FoldStore.open(entry);
       if(mine!==wanted) return;
+      const missing = steps.filter(s => s.move==='skip').length;
       current = entry; sure = false;
       $('name').textContent = entry.title;
       $('about').textContent = [entry.checked ? 'Checked against its sheet.' : entry.end==='early' ? 'Claude stopped before the end of this sheet. To finish it, choose its picture on the Your sheet page and press “Keep going”.' : 'Read by Claude, not checked by anyone yet. To check it, open its picture on the Your sheet page.',
-        entry.missing ? `${entry.missing} of its steps ${entry.missing===1 ? 'is a kind' : 'are kinds'} of fold the app can’t show yet.` : '', note].filter(Boolean).join(' ');
+        missing ? `${missing} of its steps ${missing===1 ? 'is a kind' : 'are kinds'} of fold the app can’t show yet.` : '', note].filter(Boolean).join(' ');
       $('removeBtn').hidden = !FoldStore.canSave; $('removeBtn').textContent = 'Remove from library';
       $('result').hidden = false;
       const end = { done:`You’ve folded ${entry.title}.`, caption:'the last step' };

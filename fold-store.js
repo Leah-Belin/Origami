@@ -56,7 +56,10 @@ const FoldStore = (() => {
   }
   async function open(entry){
     const saved = await within(db.doc('folds/'+entry.id).get(), 10000), d = saved.exists ? saved.data() : entry; // the first entries kept their folds inside
-    return { steps:FoldDictionary.clean(JSON.parse(d.folds)), lines:d.lines ? JSON.parse(d.lines) : [], note:String(d.note||'') };
+    const kept = FoldDictionary.clean(JSON.parse(d.folds)), steps = Folder.withAir(kept);
+    // A note about a step the app couldn't show then is out of date once it can.
+    const note = String(d.note||''), now = steps===kept ? note : note.split(/(?<=[.!?])\s+/).filter(s => !/\b(skip|can.?t show|inflat|blow)/i.test(s)).join(' ');
+    return { steps, lines:d.lines ? JSON.parse(d.lines) : [], note:now };
   }
   // Keeps a model. The same sheet replaces its earlier reading, except that a
   // reading nobody checked never replaces one that somebody did.

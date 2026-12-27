@@ -14,6 +14,7 @@ function showModel(steps, finished){
     turnOver:   { button:'Turn over →',  badge:'Turn over', style:'done',     caption:'the whole model turns, nothing folds' },
     rotate:     { button:'Turn →',       badge:'Turn',      style:'done',     caption:'the model turns on the table, nothing folds' },
     collapse:   { button:'Collapse →',   badge:'Collapse',  style:'collapse', caption:'several creases fold at the same time', slow:true },
+    blow:       { button:'Blow →',       badge:'Blow',      style:'collapse', caption:'air fills the space inside, and the paper curves until it can lie flat again', slow:true, length:3200, turn:38 },
     skip:       { button:'Next →',       badge:'Not shown', style:'done',     caption:'the app can’t fold this step yet, so the paper stays as it is' },
     squareBase: { button:'Collapse →',   badge:'Collapse',  style:'collapse', caption:'several creases fold at the same time', slow:true },
     liftPoint:  { button:'Lift →',       badge:'Lift',      style:'collapse', caption:'the sides fold in as the point goes up', slow:true },
@@ -74,12 +75,31 @@ function showModel(steps, finished){
       else for(let i=1;i<at.length-1;i++) flat(at[0], at[i], at[i+1]);
       at.forEach((p,i) => edges.push(...p, ...at[(i+1)%at.length]));
     });
-    joints.forEach(({a,b,from,to}) => {
+    const less = (a,b) => a.map((v,i) => v-b[i]), dot = (a,b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2], half = (a,b) => a.map((v,i) => (v+b[i])/2);
+    const folds = joints.map(({a,b,from,to}) => {
       const one = pieces[a], two = pieces[b], middle = one.poly.reduce(Folder.add).map(v => v/one.poly.length);
       const way = Folder.cross(Folder.sub(to,from), Folder.sub(middle,from)) > 0;
-      const [s,e] = way ? [to,from] : [from,to];
-      const [p,q,r,t] = [one.to(s), one.to(e), two.to(e), two.to(s)];
-      flat(p,q,r); flat(p,r,t);
+      const [s,e] = way ? [to,from] : [from,to], ends = [one.to(s), one.to(e), two.to(e), two.to(s)];
+      const gap = Math.max(Math.hypot(...less(ends[0],ends[3])), Math.hypot(...less(ends[1],ends[2])));
+      return gap < 1e-5 ? null : { one, two, ends, gap, low:half(ends[0],ends[1]), high:half(ends[3],ends[2]) };
+    }).filter(Boolean).sort((a,b) => b.gap-a.gap);
+    // A fold is round, so the outermost one at a crease wraps around any others
+    // there. Drawn flat, it would let the other side of the paper show through.
+    const outer = [];
+    folds.forEach(fold => {
+      const { one, two, ends:[p,q,r,t], gap, low, high } = fold, at = half(low,high);
+      const wrapped = outer.some(o => {
+        if(Math.abs(at[0]-o.at[0])+Math.abs(at[1]-o.at[1])+Math.abs(at[2]-o.at[2]) > o.reach) return false;
+        const d = less(at,o.at), along = dot(d,o.along), rest = less(d, o.along.map(v => v*along)), up = dot(rest,o.up);
+        return Math.abs(along) < o.size/2+1e-3 && Math.abs(up) < o.gap/2 && Math.hypot(...less(rest, o.up.map(v => v*up))) < 0.08;
+      });
+      if(wrapped){ flat(p,q,r); flat(p,r,t); return; }
+      const line = less(q,p), size = Math.hypot(...line) || 1;
+      outer.push({ at, gap, size, along:line.map(v => v/size), up:less(high,low).map(v => v/gap), reach:size+gap+0.2 });
+      const out = [one,two].map(piece => { const c = less(at, piece.to(piece.poly.reduce(Folder.add).map(u => u/piece.poly.length))), l = Math.hypot(...c) || 1; return c.map(v => v/l); });
+      const nose = half(...out).map(v => v*Math.min(0.12, gap*0.4)), bulge = (a,b,t) => a.map((v,c) => v+(b[c]-v)*t+nose[c]);
+      const [P,Q,R,T] = [bulge(p,t,0.15), bulge(q,r,0.15), bulge(q,r,0.85), bulge(p,t,0.85)];
+      [[p,q,Q,P],[P,Q,R,T],[T,R,r,t]].forEach(([a,b,c,d]) => { flat(a,b,c); flat(a,c,d); });
     });
     fill(mesh.geometry, tris); fill(mesh.geometry, normals, 'normal'); fill(lines.geometry, edges);
   }
@@ -98,16 +118,39 @@ function showModel(steps, finished){
     start = Folder.rest(plan.length ? plan[0].before : whole.length ? whole[whole.length-1].end : [{ poly:['BL','BR','TR','TL'].map(n => Folder.SHEET[n]), at:Folder.HERE }]);
     let angle = 0, from = middleOf(start);
     plan.forEach(step => {
-      step.view = { from, to:middleOf(step.frame(1), step.closest), angle0:angle, angle1:angle+(step.turn||0)*Math.PI/180 };
+      const later = step.work && !step.ready(); // its shape isn't known yet: see `getReady`
+      step.view = { from, to:later ? from : middleOf(step.frame(1), step.closest), angle0:angle, angle1:angle+(step.turn||(KINDS[step.move]||{}).turn||0)*Math.PI/180 };
       from = step.view.to; angle = step.view.angle1;
     });
   }
+  // Some shapes take a few seconds to work out. That happens a little at a time
+  // while the first folds are being watched, so the page never freezes.
+  let job = null, hurry = false; // hurry: someone is waiting for it
+  function getReady(now){
+    hurry = !!now;
+    const mine = plan, waiting = mine.filter(step => step.work && !step.ready());
+    if(!waiting.length) return Promise.resolve();
+    if(job && job.plan===mine) return job.done;
+    const done = new Promise(resolve => (function some(){
+      if(plan!==mine){ resolve(); return; }
+      const until = performance.now()+(hurry ? 14 : 6); // most of the time stays free for the page
+      while(waiting.length && performance.now() < until) try { if(waiting[0].work()) waiting.shift(); } catch(error){ console.error(error); waiting.shift(); }
+      if(waiting.length){ setTimeout(some, hurry ? 0 : 8); return; }
+      let from = null;
+      mine.forEach(step => { if(from) step.view.from = from; if(step.work || from){ step.view.to = middleOf(step.frame(1), step.closest); from = step.view.to; } });
+      resolve();
+    })());
+    job = { plan:mine, done };
+    return done;
+  }
+  const waits = n => plan.slice(0, n).some(step => step.work && !step.ready());
   prepare(steps);
   let shown = null;
   function show(index, p){
     const step = plan[index], pieces = step ? step.frame(p) : start;
     const travels = step && (step.move==='pull' || step.move==='tuck');
-    const joints = step && !travels ? (step.joints = step.joints || Folder.joints(pieces)) : Folder.joints(pieces);
+    if(step && !travels && (step.joints||{}).count!==pieces.length) step.joints = { count:pieces.length, list:Folder.joints(pieces) };
+    const joints = step && !travels ? step.joints.list : Folder.joints(pieces);
     draw(pieces, joints);
     const v = step ? step.view : { from:middleOf(start), to:middleOf(start), angle0:0, angle1:0 }, mix = (a,b) => a+(b-a)*p;
     const center = [0,1,2].map(i => mix(v.from[i], v.to[i]));
@@ -117,7 +160,7 @@ function showModel(steps, finished){
     shown = pieces;
     let stretch = 0;
     pieces.forEach(({poly,to}) => poly.forEach((a,i) => { const b = poly[(i+1)%poly.length], A = to(a), B = to(b); stretch = Math.max(stretch, Math.abs(Math.hypot(A[0]-B[0],A[1]-B[1],A[2]-B[2])-Math.hypot(a[0]-b[0],a[1]-b[1]))); }));
-    el.debugNote.innerHTML = `<b>Paper check:</b> biggest stretch right now is ${stretch.toFixed(3)} on a sheet 100 wide (${step && step.move==='bend' ? 'curved paper is worked out approximately, so it is close to 0' : 'it should stay at 0'}).`;
+    el.debugNote.innerHTML = `<b>Paper check:</b> biggest stretch right now is ${stretch.toFixed(3)} on a sheet 100 wide (${step && (step.move==='bend' || step.move==='blow' && p < 1) ? 'curved paper is worked out approximately, so it is close to 0' : 'it should stay at 0'}).`;
   }
 
   function resize(){
@@ -191,12 +234,24 @@ function showModel(steps, finished){
     }));
     if(finished.onStep) finished.onStep(step || null, at);
   }
-  function jump(n){ at = n; if(n) show(n-1, 1); else show(-1, 0); panel(); }
-  function advance(){
+  // Shows a step as finished, once its shape is known.
+  let hop = 0;
+  async function goTo(n){
+    const mine = ++hop;
+    if(waits(n)){ el.instruction.textContent = 'Working out how the paper fills with air…'; await getReady(true); if(mine!==hop) return; }
+    jump(n);
+  }
+  function jump(n){ hop++; at = n; if(n) show(n-1, 1); else show(-1, 0); panel(); }
+  async function advance(){
+    if(!animating && at<plan.length && waits(at+1)){
+      animating = true; setOff(true); el.stageCaption.textContent = 'working out how the paper fills with air…';
+      const mine = plan; await getReady(true); animating = false; setOff(false);
+      if(mine!==plan) return;
+    }
     return new Promise(resolve => {
       if(animating || at>=plan.length){ resolve(); return; }
       animating = true; setOff(true);
-      const began = performance.now(), length = reducedMotion ? 1 : KINDS[plan[at].move].slow ? 1800 : 1000;
+      const began = performance.now(), length = reducedMotion ? 1 : KINDS[plan[at].move].length || (KINDS[plan[at].move].slow ? 1800 : 1000);
       (function frame(){
         const t = Math.min(1, (performance.now()-began)/length);
         show(at, t<0.5 ? 2*t*t : 1-Math.pow(-2*t+2,2)/2);
@@ -217,13 +272,13 @@ function showModel(steps, finished){
     while(playing && mine===run && at<plan.length){ await advance(); if(mine===run) await wait(reducedMotion ? 50 : 450); }
     if(mine===run) stop();
   });
-  el.stepsNav.addEventListener('click', e => { const chip = e.target.closest('.step-chip'); if(!chip || animating) return; stop(); jump(parseInt(chip.dataset.step,10)); });
+  el.stepsNav.addEventListener('click', e => { const chip = e.target.closest('.step-chip'); if(!chip || animating) return; stop(); goTo(parseInt(chip.dataset.step,10)); });
 
-  jump(0);
+  jump(0); getReady();
   function load(list, end, skip=0){
     stop();
     finished = end || finished;
-    prepare(list, skip); jump(0);
+    prepare(list, skip); jump(0); getReady();
     return plan;
   }
   // Every step as it ends up, numbered, seen straight on.

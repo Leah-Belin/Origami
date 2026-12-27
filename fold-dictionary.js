@@ -156,7 +156,7 @@ const FoldDictionary = (() => {
   // ---- The list ----
   const key = name => String(name||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
   const entries = [], find = name => entries.find(e => key(e.name)===key(name));
-  const KEEP = { fold:['bring','behind','layers','pocket'], unfold:[], turnOver:[], rotate:['degrees'], collapse:['base','outside'], liftPoint:[], skip:[] };
+  const KEEP = { fold:['bring','behind','layers','pocket'], unfold:[], turnOver:[], rotate:['degrees'], collapse:['base','outside'], liftPoint:[], blow:[], skip:[] };
   const words = (value, most) => String(value==null ? '' : value).replace(/\s+/g,' ').trim().slice(0, most);
   // Only what the engine needs, so a saved list can't bring in anything else.
   function clean(steps){

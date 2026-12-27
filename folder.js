@@ -529,7 +529,45 @@ const Folder = (() => {
     return ring;
   }
 
+  // Air into a closed space. Finding the space is quick; the shape takes a few
+  // seconds, so it is worked out when first needed, or bit by bit: call
+  // `work()` until it says true.
+  const air = () => typeof Blow !== 'undefined' ? Blow : require('./blow.js');
+  function blow(pieces){
+    const found = air().space(pieces), end = air().creaseTips(pieces, found).pieces.map(piece => ({ ...piece }));
+    let job = null, shown = null;
+    const work = () => {
+      if(shown) return true;
+      job = job || air().working(pieces);
+      const { done, value } = job.next();
+      if(done) shown = air().show(value);
+      return done;
+    };
+    const frame = p => { if(p < 1e-4) return rest(pieces); while(!work()); return shown.frame(p); };
+    end.full = frame;
+    return { end, frame, work, ready:() => !!shown };
+  }
+  // A model full of air can still be turned, but not folded.
+  function whenFull(pieces, step){
+    const shape = pieces.full, end = [...pieces], turned = by => p => { const m = by(p); return shape(1).map(piece => ({ ...piece, to:q => m(piece.to(q)), mesh:piece.mesh && piece.mesh.map(tri => tri.map(s => ({ at:m(s.at), normal:m(s.normal) }))) })); };
+    const about = (i,j,angle) => p => { const c = Math.cos(angle*p), s = Math.sin(angle*p); return v => { const w = [...v]; w[i] = v[i]*c+v[j]*s; w[j] = v[j]*c-v[i]*s; return w; }; };
+    const frame = step.move==='skip' ? () => shape(1) : step.move==='turnOver' ? turned(about(0,2,Math.PI)) : step.move==='rotate' ? turned(about(0,1,step.degrees*Math.PI/180)) : null;
+    if(!frame) throw new Error('The model is full of air now, so it can’t be folded flat any more');
+    end.full = () => frame(1);
+    return { end, frame };
+  }
+  // Lists written before the app could blow air in say so in a step it couldn't
+  // show. Those can be folded now.
+  function withAir(steps){
+    const i = steps.findIndex(s => s.move==='skip' && /\b(blow|inflat|puff)/i.test(s.label+' '+s.text));
+    if(i < 0) return steps;
+    const text = String(steps[i].text||'').replace(/[^.!?]*\b(can.?t|cannot|not able to|isn.?t able to)\b[^.!?]*[.!?]?/gi,'').trim();
+    const now = steps.map((s,k) => k===i ? { ...s, move:'blow', text:text || 'Blow gently into the hole. The model fills with air.' } : s), made = plan(now.slice(0,i+1), { partial:true });
+    return made.problem ? steps : now;
+  }
+
   const MOVES = {
+    blow,
     fold, turnOver, rotate, collapse, squareBase, bend,
     // A step this can't fold: the paper stays as it is and the page says so.
     skip: pieces => ({ end:pieces, frame:() => rest(pieces) }),
@@ -548,12 +586,12 @@ const Folder = (() => {
     for(const step of steps){
       let made;
       try {
-        if(step.move==='unfold'){
+        if(step.move==='unfold' && !state.full){
           if(!open.length) throw new Error('There is no fold right before this to undo');
           made = open.pop().undoFor(state);
         } else {
           if(!MOVES[step.move]) throw new Error('Unknown move '+step.move);
-          made = MOVES[step.move](state, step);
+          made = state.full ? whenFull(state, step) : MOVES[step.move](state, step);
           open = step.move==='fold' && !step.angle ? [...open, made] : [];
         }
       } catch(error){
@@ -568,6 +606,6 @@ const Folder = (() => {
   }
 
   return { plan, area, hull, SHEET, HERE, GAP, sub, add, mul, dot, cross, len, unit, mid, go, then, undo, flipped, turnBy, mirrorIn, sideOf, creaseFor, clip, inside, placed,
-    joints, heights, lift, rest, fold, turnOver, together, inSpace, smooth };
+    joints, heights, lift, rest, withAir, fold, turnOver, together, inSpace, smooth };
 })();
 if(typeof module !== 'undefined') module.exports = Folder;
