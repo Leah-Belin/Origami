@@ -52,7 +52,7 @@ published on claude.ai (it uses the viewer's own account). There, `upload.html`
 is the first page, with the `sample` capability and images turned on. Anywhere
 else the page says that Claude isn't available.
 
-Squash folds, reverse folds and blowing air in can't be shown yet. The reader
+Squash folds and reverse folds can't be shown yet. The reader
 marks those steps instead of guessing.
 
 ## The fold dictionary
@@ -99,4 +99,5 @@ Afterwards the model can be turned, but not folded. Saved models with a
 - [x] Fold dictionary
 - [ ] Compare a small and a large model on the same sheet, to make reading cheaper
 - [x] Library of finished models
-- [ ] More moves for uploaded sheets: squash fold, reverse fold, blowing up
+- [x] Blow air into a finished model
+- [ ] More moves for uploaded sheets: squash fold, reverse fold
