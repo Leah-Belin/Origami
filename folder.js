@@ -127,6 +127,46 @@ const Folder = (() => {
     return z.map(h => h-middle);
   }
 
+  // Places where flat paper would have to pass through itself: a layer that
+  // runs through a fold, or 2 folds that are caught in each other. Each is a
+  // pair of pieces that are joined, and what is in their way.
+  function clashes(pieces){
+    const flat = pieces.map(placed), out = [], lines = [];
+    joints(pieces).forEach(({a,b,from,to}) => {
+      if(a > b) [a,b] = [b,a];
+      const p = go(pieces[a].at,from), q = go(pieces[a].at,to);
+      let d = unit(sub(q,p));
+      if(d[0] < -1e-6 || (Math.abs(d[0]) < 1e-6 && d[1] < 0)) d = mul(d,-1);
+      const line = { p, d }, side = k => Math.sign(flat[k].reduce((s,v) => s+sideOf(line,v), 0));
+      lines.push({ a, b, line, sa:side(a), sb:side(b), low:Math.min(dot(d,p),dot(d,q)), high:Math.max(dot(d,p),dot(d,q)) });
+    });
+    const LONG = 0.05; // shorter overlaps are only corners that touch
+    lines.forEach((j,n) => {
+      const { a, b, line, low, high } = j, along = v => dot(line.d,v);
+      for(let c=a+1; c<b; c++){
+        // How much of the crease lies in the inside of this layer.
+        const off = flat[c].map(v => sideOf(line,v));
+        if(Math.min(...off) > -0.02 || Math.max(...off) < 0.02) continue;
+        const cut = [];
+        off.forEach((s,i) => { const e = (i+1)%off.length, t = off[e]; if((s > 0) !== (t > 0)) cut.push(along(add(flat[c][i], mul(sub(flat[c][e],flat[c][i]), s/(s-t))))); });
+        if(cut.length > 1 && Math.min(high, Math.max(...cut))-Math.max(low, Math.min(...cut)) > LONG) out.push([a,b,c]);
+      }
+      for(let m=n+1; m<lines.length; m++){
+        const k = lines[m];
+        if(Math.abs(cross(line.d,k.line.d)) > 1e-4 || Math.abs(sideOf(line,k.line.p)) > 0.01 || Math.min(high,k.high)-Math.max(low,k.low) < LONG) continue;
+        if(new Set([a,b,k.a,k.b]).size < 4) continue;
+        const folded = j.sa===j.sb, other = k.sa===k.sb, between = (x,f) => x > f.a && x < f.b;
+        let bad = false;
+        if(folded && other) bad = j.sa===k.sa && between(k.a,j)!==between(k.b,j);
+        else if(folded) bad = between(k.sa===j.sa ? k.a : k.b, j);
+        else if(other) bad = between(j.sa===k.sa ? a : b, k);
+        else { const x = k.sa===j.sa ? k.a : k.b, y = k.sa===j.sa ? k.b : k.a; bad = (x > a)!==(y > b); }
+        if(bad) out.push([a,b,k.a,k.b]);
+      }
+    });
+    return out;
+  }
+
   // Takes the frontmost (or backmost) layer at `grab`, cuts it along the line,
   // and gathers everything still attached to it on that side. `layers` can ask
   // for more: the first few layers there, or 'all'.
@@ -187,8 +227,9 @@ const Folder = (() => {
         const spot = middle(placed(turned.reduce((a,b) => Math.abs(area(a.poly)) > Math.abs(area(b.poly)) ? a : b)));
         const covers = end.map((piece,k) => k).filter(k => inside(placed(end[k]), spot));
         if(covers.length < 2) throw new Error('There is no pocket to tuck into there');
-        const cover = behind ? covers[0] : covers[covers.length-1];
-        end.splice(behind ? cover+1 : cover, 0, ...turned);
+        // The outermost slot that is open on this side. If none is, the outermost.
+        const slots = (behind ? covers : [...covers].reverse()).slice(0,-1).map(cover => { const at = behind ? cover+1 : cover; return [...end.slice(0,at), ...turned, ...end.slice(at)]; });
+        end = slots.find(order => !clashes(order).length) || slots[0];
       } else end = behind ? [...turned, ...end] : [...end, ...turned];
     });
     const resting = heights(pieces), z0 = now.map(piece => resting[piece.was]), endZ = heights(end), z1 = now.map(piece => endZ[end.findIndex(e => e.poly===piece.poly)]);
@@ -461,6 +502,173 @@ const Folder = (() => {
     };
     return sliding(pieces, at, key => parseInt(key,10));
   }
+  // ---- Folds that open a flap: 2 halves joined along a folded edge ----
+  // What is joined to a piece, going only over creases that `passes` allows.
+  function attached(pieces, links, start, passes){
+    const found = new Set([start]), queue = [start];
+    while(queue.length){
+      const k = queue.pop();
+      links.forEach(({a,b,p,q}) => { const o = a===k ? b : b===k ? a : -1; if(o >= 0 && !found.has(o) && passes(p,q)){ found.add(o); queue.push(o); } });
+    }
+    return found;
+  }
+  const linked = pieces => joints(pieces).map(({a,b,from,to}) => ({ a, b, p:go(pieces[a].at,from), q:go(pieces[a].at,to) }));
+  const alongLine = (line,p,q) => Math.abs(sideOf(line,p)) < 0.02 && Math.abs(sideOf(line,q)) < 0.02;
+  const cutBy = (piece, line) => [1,-1].map(sign => { const part = clip(placed(piece), line, sign), un = undo(piece.at); return part && part.map(q => go(un,q)); });
+  const spotOf = p => `[${p.map(v => Math.round(v*10)/10+0).join(', ')}]`;
+
+  // Reverse fold. The end of a flap turns over `crease` and the folded edge along
+  // it turns inside out: the end goes in between the 2 halves of the flap, or
+  // wraps around them. Which of the 2 is possible depends only on the angle of
+  // the crease, so `outside` is just what to try first. The crease rolls in from
+  // the tip, so at every moment it is flat paper with a straight reverse fold.
+  function reverseFold(pieces, { crease, part, outside=false }){
+    const line = { p:crease[0], d:unit(sub(crease[1],crease[0])) }, sign = Math.sign(sideOf(line,part));
+    if(Math.abs(sideOf(line,part)) < 0.1) throw new Error('`part` has to be beside the crease, on the paper that moves');
+    const near = pieces.map(piece => { const [one,two] = cutBy(piece,line); return { ...piece, poly:(sign > 0 ? one : two) || [] }; });
+    // `part` is often a tip that several flaps share. The one meant is the
+    // frontmost on the side it goes to, so look around the tip from there.
+    const lands = go(mirrorIn(line), part), way = sub(lands,part), step = Math.min(1, len(way)/4), starts = [];
+    for(let i=0; i<=90; i++) for(const s of i ? [1,-1] : [1]){
+      const spot = add(part, mul(unit(go(turnBy(s*i*Math.PI/90), way)), step)), there = near.map((_,k) => k).filter(k => near[k].poly.length && inside(placed(near[k]), spot));
+      if(there.length && !starts.includes(there[there.length-1])) starts.push(there[there.length-1]);
+    }
+    if(!starts.length) throw new Error('No paper to fold at '+spotOf(part));
+    const links = linked(near), tried = new Set();
+    let problem = null;
+    for(const start of starts){
+      if(tried.has(start)) continue;
+      const group = attached(near, links, start, (p,q) => !alongLine(line,p,q));
+      group.forEach(k => tried.add(k));
+      try { return reverseGroup(pieces, near, group, line, sign, outside); } catch(error){ problem = problem || error; }
+    }
+    throw problem;
+  }
+  function reverseGroup(pieces, near, group, line, sign, outside){
+    const order = [...group].sort((a,b) => a-b), size = Math.max(...order.flatMap(k => placed(near[k]).map(q => sign*sideOf(line,q))));
+    const normal = mul([-line.d[1],line.d[0]], sign), before = clashes(pieces).length;
+    // Everything below `split` belongs to the back half of the flap.
+    const made = (split, out, wide) => p => {
+      const now = { p:add(line.p, mul(normal, size*(1-Math.max(p,2e-3)))), d:line.d }, stay = [], back = [], front = [];
+      let low = 0, high = 0, first = -1;
+      pieces.forEach((piece,k) => {
+        const [one,two] = group.has(k) ? cutBy(piece,now) : [null,null], tip = sign > 0 ? one : two, rest = group.has(k) ? (sign > 0 ? two : one) : piece.poly;
+        if(k===split) low = stay.length;
+        if(rest) { if(group.has(k)){ if(first < 0) first = stay.length; high = stay.length+1; } stay.push({ ...piece, poly:rest, key:k+'' }); }
+        if(tip) (k < split ? back : front).unshift({ ...piece, poly:tip, at:then(piece.at, mirrorIn(now)), key:k+'tip' });
+      });
+      if(!out) return [...stay.slice(0,low), ...back, ...front, ...stay.slice(low)];
+      if(wide) return [...back, ...stay, ...front];
+      return [...stay.slice(0,Math.max(0,first)), ...back, ...stay.slice(Math.max(0,first),high), ...front, ...stay.slice(high)];
+    };
+    const half = order.length/2, ways = [];
+    for(let i=1; i<order.length; i++) for(const split of new Set([order[i], order[i-1]+1])) [[false,false],[true,false],[true,true]].forEach(([out,wide]) => ways.push({ at:made(split,out,wide), off:Math.abs(i-half)+(out===!!outside ? 0 : 1000) }));
+    ways.sort((a,b) => a.off-b.off);
+    const good = ways.find(({at}) => clashes(at(1)).length <= before && clashes(at(0.5)).length <= before);
+    if(!good) throw new Error(order.length < 2 ? 'A reverse fold needs a flap with a folded edge, and there is only 1 layer there' : 'This flap can’t be turned inside out there: it is held shut, or the crease is in the wrong place');
+    // The layers are stacked anew at every moment: the turned end is upside down
+    // from the start, so its old order would show its inside.
+    const frame = p => { if(p < 1e-4) return rest(pieces); const now = good.at(p), z = heights(now); return now.map((piece,k) => ({ poly:piece.poly, to:inSpace(piece, z[k]) })); };
+    return { end:good.at(1).map(({key, ...piece}) => piece), frame };
+  }
+
+  // Squash fold. A flap is opened and pressed flat, so the folded edge that was
+  // on its side lands on a new line. `bring` says where a point of that edge
+  // goes. The edge turns about the point where it meets the line it lands on.
+  //
+  // From that point 4 creases go out: the hinge the flap swings on, the folded
+  // edge, and a new crease in each half. The paper between them stays flat, so
+  // the shape at every moment follows from how far the flap has swung.
+  function squash(pieces, { bring:[[from,to]], hinge }){
+    const links = linked(pieces), over = creaseFor([from,to]), tries = [], before = clashes(pieces).length;
+    let why = `There is no folded edge at ${spotOf(from)}`;
+    links.forEach(({a,b,p,q}) => {
+      if(flipped(pieces[a].at)===flipped(pieces[b].at)) return; // not folded
+      const d = unit(sub(q,p)), edge = { p, d };
+      if(Math.abs(sideOf(edge,from)) > 0.3 || dot(sub(from,p),d) < -0.3 || dot(sub(from,q),d) > 0.3) return;
+      const slope = cross(d, over.d);
+      if(Math.abs(slope) < 1e-3) return;
+      const V = add(p, mul(d, cross(sub(over.p,p), over.d)/slope));
+      if(!tries.some(t => len(sub(t.V,V)) < 0.1 && Math.max(t.a,t.b)===Math.max(a,b))) tries.push({ a:Math.min(a,b), b:Math.max(a,b), V, edge });
+    });
+    tries.sort((x,y) => y.b-x.b);
+    for(const { a:rear, b:front, V, edge } of tries){
+      const arm = sub(from,V), spin = turnBy(-Math.atan2(arm[1],arm[0])), local = then([1,0,0,1,-V[0],-V[1]], spin), out = undo(local);
+      // From here on V is the origin and the folded edge runs along +x.
+      const inward = Math.sign(middle(placed(pieces[front]).map(p => go(local,p)))[1]); // the side the flap is on
+      const angleOf = p => { const w = go(local,p); return Math.atan2(w[1]*inward, w[0]); };
+      const land = angleOf(to), swing = hinge ? angleOf(hinge) : land;
+      if(len(arm) < 0.5 || land < 0.02 || swing < 0.02){ why = 'The folded edge has to land on the side where its flap is'; continue; }
+      const ray = angle => ({ p:V, d:sub(go(out,[Math.cos(angle),Math.sin(angle)*inward]), V) });
+      const H = ray(swing), rearCrease = land/2, frontCrease = swing-land/2;
+      if(frontCrease < 0.02){ why = 'The flap can’t swing far enough to land there'; continue; }
+      const F = ray(frontCrease), B = ray(rearCrease), flapSide = line => Math.sign(sideOf(line,from));
+      const onEdge = (p,q) => alongLine(edge,p,q);
+      const portion = (line, start) => {
+        const near = pieces.map(piece => { const [one,two] = cutBy(piece,line); return { ...piece, poly:(flapSide(line) > 0 ? one : two) || [] }; });
+        if(!near[start].poly.length) return null;
+        return attached(near, linked(near), start, (p,q) => !alongLine(line,p,q) && !onEdge(p,q));
+      };
+      const fore = portion(H,front), aft = portion(B,rear);
+      if(!fore || !aft || [...aft].some(k => fore.has(k))){ why = 'The 2 halves of that flap are joined on another side, so it can’t open'; continue; }
+      const flip = [H,F,B].map(mirrorIn), turnsF = then(flip[1],flip[0]), cut = []; // parts: 0 still, 1 front half by the hinge, 2 front half by the edge, 3 rear half by the edge
+      pieces.forEach((piece,k) => {
+        const add1 = (poly, part) => poly && cut.push({ ...piece, poly, was:k, part });
+        const split = (poly, line) => { const [one,two] = cutBy({ ...piece, poly }, line); return flapSide(line) > 0 ? [one,two] : [two,one]; };
+        if(fore.has(k)){
+          const [flap,rest] = split(piece.poly,H); add1(rest,0);
+          if(flap){ const [by,off] = split(flap,F); add1(off,1); add1(by,2); }
+        } else if(aft.has(k)){ const [by,off] = split(piece.poly,B); add1(off,0); add1(by,3); }
+        else add1(piece.poly,0);
+      });
+      const lying = cut.filter(e => !e.part).map(e => ({ was:e.was, poly:placed(e) }));
+      if(cut.some(e => e.part && lying.some(s => s.was > e.was && overlap(s.poly, placed(e))))){ why = 'Another layer lies on top of that flap, so it can’t open'; continue; }
+      const at = [e => e.at, e => then(e.at,flip[0]), e => then(e.at,turnsF), e => then(e.at,flip[2])];
+      const landed = cut.filter(e => e.part).map(e => ({ ...e, at:at[e.part](e), from:e })), pick = part => landed.filter(e => e.part===part);
+      const stay = cut.filter(e => !e.part).map(e => ({ ...e, from:e })), top = [...pick(1).reverse(), ...pick(2), ...pick(3).reverse()];
+      const last = Math.max(...stay.map((e,i) => fore.has(e.was) || aft.has(e.was) ? i : -1))+1;
+      const end = [[...stay.slice(0,last), ...top, ...stay.slice(last)], [...stay, ...top]].find(order => clashes(order).length <= before);
+      if(!end){ why = 'Opened there, the flap would have to pass through other paper'; continue; }
+
+      // ---- The way there ----
+      const z0 = heights(pieces), endZ = heights(end), rises = cut.map(e => [z0[e.was], endZ[end.findIndex(x => x.from===e)]]);
+      const mean = part => [0,1].map(i => { const v = rises.filter((_,k) => cut[k].part===part).map(r => r[i]); return v.length ? v.reduce((a,b) => a+b)/v.length : 0; }), means = [0,1,2,3].map(mean);
+      const flat3 = (angle,x=1) => [Math.cos(angle)*x, Math.sin(angle)*x, 0], hingeWay = flat3(swing);
+      // The frame of directions a flat part has: along one of its creases, across it, and up.
+      const basis = (u, w) => { const n = v3.unit(v3.cross(u,w)); return [u, v3.cross(n,u), n]; };
+      const through = (from3, to3, v) => { const c = from3.map(axis => v3.dot(axis,v)); return [0,1,2].map(i => c[0]*to3[0][i]+c[1]*to3[1][i]+c[2]*to3[2][i]); };
+      const around = (v, axis, angle) => { const c = Math.cos(angle), s = Math.sin(angle), x = v3.cross(axis,v), d = v3.dot(axis,v)*(1-c); return v.map((q,i) => q*c+x[i]*s+axis[i]*d); };
+      const frame = p => {
+        if(p < 1e-4) return rest(pieces);
+        const turned = Math.PI*Math.min(1,p), f0 = flat3(frontCrease), b0 = flat3(rearCrease), r0 = [1,0,0];
+        // Lifted toward the viewer, whichever way round the flap lies.
+        const lift = v => around(v, hingeWay, -turned), f = lift(f0);
+        // The folded edge keeps its angle to both creases.
+        const cf = Math.cos(frontCrease), cb = Math.cos(rearCrease), g = v3.dot(f,b0), under = 1-g*g;
+        let r;
+        if(under < 1e-9) r = r0; else {
+          const x = (cf-g*cb)/under, y = (cb-g*cf)/under, base = v3.add(v3.mul(f,x), v3.mul(b0,y)), n = v3.unit(v3.cross(f,b0));
+          const off = Math.sqrt(Math.max(0, 1-v3.dot(base,base))), two = [1,-1].map(s => v3.add(base, v3.mul(n,s*off)));
+          // It comes from its old place, so it is the one further from the hinge line's side.
+          r = two[0][2] >= two[1][2] ? two[0] : two[1];
+        }
+        const move = [v => v, lift, v => through(basis(r0,f0), basis(r,f), v), v => through(basis(r0,b0), basis(r,b0), v)];
+        return cut.map((e,k) => {
+          const [low,high] = rises[k], [m0,m1] = means[e.part];
+          if(!e.part) return { poly:e.poly, to:inSpace(e, smooth(low,high,p)) };
+          const up = move[e.part]([0,0,1]), ends = e.part===2 ? 1 : -1, own = smooth(low-m0, ends*(high-m1), p), whole = smooth(m0,m1,p);
+          return { poly:e.poly, to: q => {
+            const w = go(local, go(e.at,q)), v = move[e.part]([w[0], w[1]*inward, 0]), s = [v[0]+up[0]*own, (v[1]+up[1]*own)*inward, v[2]+up[2]*own+whole], xy = go(out,[s[0],s[1]]);
+            return [xy[0], xy[1], s[2]];
+          } };
+        });
+      };
+      const tidy = ({ was, part, from, ...piece }) => piece;
+      return { end:end.map(tidy), frame };
+    }
+    throw new Error(why);
+  }
+
   // Frames for moves whose crease travels: the pieces are cut anew each time.
   function sliding(pieces, at, source){
     const end = at(1), z0 = heights(pieces), endZ = heights(end), z1 = {};
@@ -573,7 +781,7 @@ const Folder = (() => {
     skip: pieces => ({ end:pieces, frame:() => rest(pieces) }),
     liftPoint: (pieces, step) => liftPoint(pieces, step),
     pull: (pieces, step) => pull(pieces, step.points),
-    tuck,
+    tuck, reverse:reverseFold, squash,
   };
   // Works out a whole model. Each step gets `before`, `after` and `frame`.
   // An unfold puts the paper back, but keeps the creases that were made.
@@ -606,6 +814,6 @@ const Folder = (() => {
   }
 
   return { plan, area, hull, SHEET, HERE, GAP, sub, add, mul, dot, cross, len, unit, mid, go, then, undo, flipped, turnBy, mirrorIn, sideOf, creaseFor, clip, inside, placed,
-    joints, heights, lift, rest, withAir, fold, turnOver, together, inSpace, smooth };
+    joints, clashes, heights, lift, rest, withAir, fold, turnOver, together, inSpace, smooth };
 })();
 if(typeof module !== 'undefined') module.exports = Folder;

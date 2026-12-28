@@ -13,18 +13,28 @@ const SheetReader = (() => {
   // ---- From the reader's words to the engine's moves ----
   function toMove(step){
     const kind = words(step.do, 20).toLowerCase().replace(/[^a-z]/g,'');
-    if(kind==='fold'){
+    if(kind==='fold' || /^((in|out)side)?reverse(fold)?$/.test(kind)){
       let from = step.from, to = step.to;
       if(Array.isArray(step.crease)){
         const [a,b] = step.crease;
         if(!isPoint(a) || !isPoint(b) || len(sub(b,a)) < 0.5) throw new Error('`crease` needs 2 different points [x,y]');
-        if(!isPoint(step.part)) throw new Error('A fold given by `crease` also needs `part`: a point on the paper that moves');
+        if(!isPoint(step.part)) throw new Error('`crease` also needs `part`: a point on the paper that moves');
+        if(kind!=='fold') return { move:'reverse', crease:[a,b], part:step.part, outside:!!step.outside || /^out/.test(kind) };
         from = step.part; to = go(Folder.mirrorIn({ p:a, d:Folder.unit(sub(b,a)) }), from);
       }
       if(!isPoint(from) || !isPoint(to)) throw new Error('A fold needs `from` and `to`, or `crease` and `part`, as [x,y]');
       if(len(sub(from,to)) < 0.5) throw new Error('`from` and `to` are the same place');
+      if(kind!=='fold'){
+        const { p, d } = Folder.creaseFor([from,to]);
+        return { move:'reverse', crease:[p, add(p, mul(d,10))], part:from, outside:!!step.outside || /^out/.test(kind) };
+      }
       const layers = step.layers==='all' ? 'all' : Math.max(1, Math.min(40, Math.round(+step.layers) || 1));
       return { move:'fold', bring:[[from,to]], behind:[!!step.behind], layers, pocket:!!step.pocket };
+    }
+    if(kind==='squash' || kind==='squashfold'){
+      if(!isPoint(step.from) || !isPoint(step.to) || len(sub(step.from,step.to)) < 0.5) throw new Error('A squash needs `from`, a point on the folded edge of the flap, and `to`, where it lands');
+      if(step.hinge!==undefined && step.hinge!==null && !isPoint(step.hinge)) throw new Error('`hinge` has to be a point [x,y]');
+      return { move:'squash', bring:[[step.from,step.to]], ...(step.hinge ? { hinge:step.hinge } : {}) };
     }
     if(kind==='unfold') return { move:'unfold' };
     if(kind==='turnover') return { move:'turnOver' };
@@ -104,9 +114,12 @@ const SheetReader = (() => {
     // Problems and results are told per line of the list, so a pattern is 1 result.
     const stuck = plan.problem && read.steps[plan.problem.step], problem = plan.problem ? { step:stuck.item, message:plan.problem.message } : read.problem;
     const lines = plan.filter((step,i) => (!plan[i+1] || plan[i+1].item!==step.item) && !(problem && step.item===problem.step));
-    const results = lines.map(step => ({ step:step.item+1, ...describe(step.end) }));
+    // A fold that real paper couldn't make is most likely a misread one.
+    const caught = plan.map(step => step.end.full ? 0 : Folder.clashes(step.end).length);
+    const impossible = new Set(plan.filter((step,i) => caught[i] > (i ? caught[i-1] : 0)).map(step => step.item));
+    const results = lines.map(step => ({ step:step.item+1, ...(impossible.has(step.item) ? { warning:'paper passes through other paper here, so a wrong flap or number of layers moved' } : {}), ...describe(step.end) }));
     // Long lists: only the last steps in full.
-    const report = { y_is_up:'larger y is higher on the page, so [0,0] is above [0,-50]', folded:lines.length, of:list.length, after_each_step:results.map((r,i) => i < results.length-14 ? { step:r.step, outline:r.outline } : r) };
+    const report = { y_is_up:'larger y is higher on the page, so [0,0] is above [0,-50]', folded:lines.length, of:list.length, after_each_step:results.map((r,i) => i < results.length-14 ? { step:r.step, ...(r.warning ? { warning:r.warning } : {}), outline:r.outline } : r) };
     if(problem) report.problem = `Step ${problem.step+1} can't be done: ${problem.message}. The paper is as described after step ${problem.step}.`;
     return { steps:read.steps.filter(step => !problem || step.item < problem.step), lines:lines.length, report, problem:problem ? { step:problem.step, message:problem.message } : null };
   }
@@ -126,8 +139,10 @@ Each step is an object with "do", plus "label" (2 to 4 words), "text" (one or tw
 - {"do":"turn over"} flips the model left to right, like a page. {"do":"rotate","degrees":n} turns it clockwise on the table.
 - {"do":"collapse","base":"triangle","outside":"colored"} takes the open, flat sheet to the waterbomb base: a triangle with the closed point on top and 2 flaps on each side. "base":"square" gives the preliminary base: a square standing on its corner, closed point on top, all 4 corners of the sheet at the bottom. "outside" is the color you see afterwards. Use it also when the sheet collapses the paper in more than one picture.
 - {"do":"lift"} is the petal fold on the front of a square base: the front corner goes up to the top while the sides fold in. Crease the sides first, then unfold, then lift.
+- {"do":"squash","from":[x,y],"to":[x,y]} opens a flap that has 2 layers joined along a folded edge and presses it flat. "from" is a point on that folded edge, best its far end; "to" is where that point lands, usually on the center line. The edge turns about the point where it meets the line it lands on, so both are equally far from that point. Works on the frontmost flap there. Only if the flap swings on a different line than the one the edge lands on, add "hinge": a point on that line.
+- {"do":"reverse","from":[x,y],"to":[x,y]} is a reverse fold: the end of a 2-layer flap turns inside out along its folded edge, for heads, tails, feet and necks. "from" is the tip, "to" is where it lands. Or give "crease" and "part", as in a fold. Sheets say "inside reverse" when the tip goes in between the layers and "outside reverse" when it wraps around them; the program works out which one the crease allows.
 - {"do":"blow"} blows air into the closed space inside, as in a waterbomb or balloon. The program finds the space and the final shape. Sheets often show it as a small cloud with an arrow. Write any creasing the sheet shows just before it as folds and unfolds. After it the model can be turned but not folded.
-- {"do":"skip"} is for a step the program has no move for: squash folds, reverse folds, curling, pulling paper out. Say in "text" what to do and that the app can't show it yet. If later steps depend on its shape, stop the list there.
+- {"do":"skip"} is for a step the program has no move for: sinks, rabbit ears, petal folds that are not on the front of a square base, curling, pulling paper out. Say in "text" what to do and that the app can't show it yet. If later steps depend on its shape, stop the list there.
 
 PATTERNS
 These runs of folds are already worked out and checked. When the sheet shows one, use it as a single step instead of writing its folds: it is safer and shorter.
@@ -142,6 +157,7 @@ READING THE SHEET
 - The picture after a step shows its result. Use it to check what moved, how many layers, and which color shows.
 - Take positions from the numbers the test gives you, not from measuring the picture. Folds nearly always run through corners, edges, centers and existing creases.
 - Watch the colors in the test results. White showing where the sheet has none usually means too few layers moved: many flaps are 2 sheets thick, so try "layers": 2.
+- A "warning" in the test results means real paper could not do that step. Correct it.
 - A tuck into a pocket is a fold along the pocket's edge with "pocket": true, and often "layers": 2.
 - Only write what the sheet shows. If you can't tell what a step does, use "skip" and say so in its text.
 

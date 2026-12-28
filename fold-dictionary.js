@@ -65,6 +65,10 @@ const FoldDictionary = (() => {
 
   // ---- What each fold of a planned model moves: the outline before and after ----
   function moved(step){
+    if(step.move==='squash' || step.move==='reverse'){
+      const parts = step.end.map(piece => ({ poly:piece.poly, to:piece.at, from:step.before.find(old => Folder.inside(old.poly, mul(piece.poly.reduce(add), 1/piece.poly.length))).at })).filter(p => p.to.some((v,i) => Math.abs(v-p.from[i]) > 1e-3));
+      return { from:hull(parts.flatMap(({poly,from}) => poly.map(p => go(from,p)))), to:hull(parts.flatMap(({poly,to}) => poly.map(p => go(to,p)))) };
+    }
     if(step.move!=='fold') return null;
     const to = new Map(step.end.map(piece => [piece.poly, piece.at]));
     const parts = step.creased.filter(piece => to.get(piece.poly).some((v,i) => Math.abs(v-piece.at[i]) > 1e-3));
@@ -97,6 +101,8 @@ const FoldDictionary = (() => {
     return steps.map(step => {
       const out = { ...step };
       if(step.bring) out.bring = step.bring.map(pair => pair.map(p => go(T,p)));
+      if(step.crease) out.crease = step.crease.map(p => go(T,p));
+      ['part','hinge'].forEach(k => { if(step[k]) out[k] = go(T,step[k]); });
       if(go(T,[1,0])[0] < go(T,[0,0])[0]-1e-6){ out.label = swapSides(step.label); out.text = swapSides(step.text); }
       T = carry(T, step);
       return out;
@@ -156,7 +162,7 @@ const FoldDictionary = (() => {
   // ---- The list ----
   const key = name => String(name||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
   const entries = [], find = name => entries.find(e => key(e.name)===key(name));
-  const KEEP = { fold:['bring','behind','layers','pocket'], unfold:[], turnOver:[], rotate:['degrees'], collapse:['base','outside'], liftPoint:[], blow:[], skip:[] };
+  const KEEP = { fold:['bring','behind','layers','pocket'], unfold:[], turnOver:[], rotate:['degrees'], collapse:['base','outside'], liftPoint:[], squash:['bring','hinge'], reverse:['crease','part','outside'], blow:[], skip:[] };
   const words = (value, most) => String(value==null ? '' : value).replace(/\s+/g,' ').trim().slice(0, most);
   // Only what the engine needs, so a saved list can't bring in anything else.
   function clean(steps){
@@ -164,7 +170,9 @@ const FoldDictionary = (() => {
     return steps.map(step => {
       const keep = KEEP[step && step.move];
       if(!keep) throw new Error('A pattern can’t use that kind of fold');
-      if(step.move==='fold' && !(Array.isArray(step.bring) && step.bring.length && step.bring.every(pair => Array.isArray(pair) && pair.length===2 && pair.every(isPoint)))) throw new Error('A fold needs a start and an end');
+      if((step.move==='fold' || step.move==='squash') && !(Array.isArray(step.bring) && step.bring.length && step.bring.every(pair => Array.isArray(pair) && pair.length===2 && pair.every(isPoint)))) throw new Error('A fold needs a start and an end');
+      if(step.move==='squash' && step.hinge!==undefined && !isPoint(step.hinge)) throw new Error('A squash fold needs its hinge as a point');
+      if(step.move==='reverse' && !(Array.isArray(step.crease) && step.crease.length===2 && step.crease.every(isPoint) && isPoint(step.part))) throw new Error('A reverse fold needs a crease and the part that moves');
       const out = { move:step.move, label:words(step.label,40), text:words(step.text,300) };
       keep.forEach(k => { if(step[k]!==undefined) out[k] = step[k]; });
       return out;
@@ -190,12 +198,12 @@ const FoldDictionary = (() => {
   const forReader = () => entries.map(e => `- "${e.name}" (${e.steps.length} folds; ${e.place==='sheet' ? 'from the open sheet' : e.place==='front' ? 'on the front, as the model lies' : `on a flap, needs "places"; in its own model the first fold went from ${round(e.steps[0].bring[0][0])} to ${round(e.steps[0].bring[0][1])}`}): ${e.look}`).join('\n');
 
   // ---- Finding new entries in a finished model, by comparing shapes ----
-  const options = s => [s.layers||1, !!(s.behind && s.behind[0]), !!s.pocket, s.bring.length].join();
+  const options = s => [s.layers||1, !!(s.behind && s.behind[0]), !!s.pocket, (s.bring||[]).length].join();
   function study(steps){ return Folder.plan(steps, { partial:true }).map((step,i) => ({ step:steps[i], move:step.move, moved:moved(step), known:!!steps[i].pattern })); }
   // Are these 2 steps the same, seen through T? Returns the map for the next step.
   function same(a, b, T, anywhere){
     if(a.move!==b.move) return null;
-    if(a.move==='fold') return options(a.step)===options(b.step) && sameMove(a.moved, b.moved, T) ? T : null;
+    if(a.move==='fold' || a.move==='squash' || a.move==='reverse') return options(a.step)===options(b.step) && sameMove(a.moved, b.moved, T) ? T : null;
     if(a.move==='unfold' || a.move==='turnOver') return carry(T, a.step);
     if(anywhere || !['rotate','collapse','liftPoint'].includes(a.move)) return null;
     if(a.move==='collapse' && (a.step.base!==b.step.base || a.step.outside!==b.step.outside)) return null;
@@ -223,7 +231,7 @@ const FoldDictionary = (() => {
     for(let k=i; k<i+n; k++){
       if(A[k].move==='unfold'){ if(--open < 0) return false; }
       else if(A[k].move==='fold'){ open++; folds++; }
-      else open = 0;
+      else { if(A[k].move==='squash' || A[k].move==='reverse') folds++; open = 0; }
     }
     return folds >= 3 && A[i+n-1].move!=='turnOver' && !(A[i+n] && A[i+n].move==='unfold');
   }

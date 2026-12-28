@@ -34,10 +34,15 @@ loaded from a CDN.
 - `crane-puff.js` is the shape of the last step, where the paper curves instead
   of folding flat. `node tools/puff.js` makes it (about a minute).
 
-Moves `folder.js` knows: `fold`, `unfold`, `turnOver`, `squareBase` (corners
+Moves `folder.js` knows: `fold`, `unfold`, `turnOver`, `squash`, `reverse`, `squareBase` (corners
 inside), `liftPoint` (petal fold), `pull` (swing a point out to the side),
-`tuck` (inside reverse fold) and `bend` (curved paper, from a prepared file). `fold`, `unfold` and `turnOver` work on any flat
-model. The others were written for the crane and have only been tested on it.
+`tuck` (inside reverse fold) and `bend` (curved paper, from a prepared file). `fold`, `unfold`, `turnOver`, `squash`
+and `reverse` work on any flat model. The others were written for the crane and
+have only been tested on it.
+
+`clashes` finds places where flat paper would have to pass through itself. It
+decides how a squash or reverse fold stacks its layers and which pocket a tuck
+goes into, and it warns the reader about a fold real paper couldn't make.
 
 A new model made of these moves is a new list, and an entry in `OWN` in `app.js`. A model that
 needs another kind of move needs that move added to `folder.js` first.
@@ -57,8 +62,8 @@ artifact on claude.ai with the `sample` capability and images turned on (it uses
 the viewer's own account). Anywhere else the page links to that copy. The
 browser keeps the latest sheet, so a reading can be fixed or finished later.
 
-Squash folds and reverse folds can't be shown yet. The reader
-marks those steps instead of guessing.
+Sinks, rabbit ears and petal folds anywhere but on the front of a square base
+can't be shown yet. The reader marks those steps instead of guessing.
 
 ## The fold dictionary
 
@@ -106,6 +111,7 @@ Afterwards the model can be turned, but not folded. Saved models with a
 - [x] Library of finished models
 - [x] Blow air into a finished model
 - [x] One simple app: the wall, the folding screen and adding a sheet
-- [ ] More moves for uploaded sheets: squash fold, reverse fold
+- [x] Squash and reverse folds for uploaded sheets
+- [ ] More moves for uploaded sheets: petal fold on any flap, sink, rabbit ear
 - [ ] Read a crease pattern, not only a step-by-step sheet
 - [ ] Share it with other people, and later an app store

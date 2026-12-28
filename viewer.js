@@ -110,7 +110,7 @@ function Paper(stage){
   let shown = null;
   function show(index, p){
     const step = plan[index], pieces = step ? step.frame(p) : start;
-    const travels = step && (step.move==='pull' || step.move==='tuck');
+    const travels = step && /^(pull|tuck|reverse)$/.test(step.move);
     if(step && !travels && (step.joints||{}).count!==pieces.length) step.joints = { count:pieces.length, list:Folder.joints(pieces) };
     const joints = step && !travels ? step.joints.list : Folder.joints(pieces);
     draw(pieces, joints);
@@ -126,7 +126,7 @@ function Paper(stage){
     stage.changed();
   }
 
-  const SLOW = /^(collapse|squareBase|liftPoint|pull|bend|tuck)$/;
+  const SLOW = /^(collapse|squareBase|liftPoint|pull|bend|tuck|reverse|squash)$/;
   function load(list, skip=0){
     prepare(list, skip);
     plan.forEach(step => { step.length = step.move==='blow' ? 3200 : SLOW.test(step.move) ? 2000 : 1300; });
